@@ -1,0 +1,228 @@
+# The Long Night: Project Handoff
+
+> A Christmas-themed action RPG in the style of Diablo. This document is the design brief and the build plan. Read all of it before writing code.
+
+---
+
+## 0. First steps for Claude Code
+
+1. **Confirm the tech stack with the user before scaffolding anything.** The default proposal is in section 7. If the user prefers another engine (Godot, Unity and so on), adapt the architecture and milestones to it and keep the design the same.
+2. Confirm the scope: we are building the **Milestone 1 vertical slice** (section 8), not the full game.
+3. Make a short plan, get a yes, then build milestone by milestone. Keep the game runnable after every milestone.
+4. Keep this file in the repo root and update section 10 (Decisions log) when decisions change.
+
+---
+
+## 1. Pitch
+
+For centuries Saint Nicholas kept **Krampus** chained in catacombs deep beneath his North Pole workshop. Each Christmas Eve the light of the holiday renewed the seal. This year the workshop's master toymaker made a deal with Krampus, and the seal broke. The toys and elves below were corrupted, the winter solstice night refuses to end, and darkness is spreading south.
+
+The player starts in the south, in the last villages that still have light, and fights north through open outdoor regions and catacomb dungeons. The surface story (the darkness spreading) and the underground story (the descent beneath the workshop) both end at Krampus.
+
+**Tone:** Dark folklore Christmas. Cozy elements (candlelight, presents, gingerbread) twisted into something eerie. Creepy rather than gory.
+
+**Core loop (as in Diablo):** Explore → kill → loot → equip → get stronger → go deeper.
+
+---
+
+## 2. World structure
+
+The world has four large **handcrafted outdoor regions**. Each one has several **procedurally generated dungeons** inside it.
+
+| Region | Outdoors | Dungeons | Region boss |
+|---|---|---|---|
+| **1. The Hollow Vale** | Snowy farmland, market town, frozen rivers. Villages under attack, wolves, lantern shrines. | Church crypt, flooded mill cellar, smugglers' tunnel | **The Coal Bishop**, a corrupted priest made of burning coal (bottom of the crypt) |
+| **2. The Pinewood Deep** | Dark foggy forest, lumber camps, witches' clearings. Limited vision, ambushes. | Root Warrens, cellars under the witch's hut, buried Yule shrine | **Frau Perchta**, the folklore witch |
+| **3. The Shattered Peaks** | Mountains, glaciers, ruined monasteries. Blizzards, avalanches, ice bridges. | Frozen Monastery catacombs, wyrm caves, old dwarven mine | **The Frost Wyrm** |
+| **4. The North Pole** | Ruined Santa's village, grey candy-cane forest, burning toy factories | **The Workshop Descent** (main mega-dungeon) | **The Tinker King**, then Krampus |
+
+### The Workshop Descent (the final mega-dungeon)
+1. **Workshop Floors:** Assembly lines, conveyor belts. Killer toys, possessed elves. Boss: the Tinker King, a giant clockwork monstrosity.
+2. **Toy Vaults:** Endless halls of broken and rejected toys. Mimic presents that bite.
+3. **Old Catacombs:** Ancient stone tombs of past guardians. Undead elves, skeletal reindeer.
+4. **Chain Halls:** Krampus's prison. Huge chains, demonic architecture.
+5. **The Long Night:** Krampus's realm. A frozen hellscape under a black sky. Final boss: **Krampus** (chains, birch rods, a basket-grab attack).
+
+### Outdoors vs. catacombs: different by design
+
+| | Outdoors | Catacombs |
+|---|---|---|
+| Main threat | Cold (warmth meter), open fights, roaming elites | Tight corridors, traps, ambushes, swarms |
+| Lighting | Dim moonlight, firelight | Very dark; player light radius matters a lot |
+| Layout | Handcrafted | Procedural, different every run |
+| Rewards | Quests, merchants, shrines, world events | Dense loot, bosses, rare presents |
+
+---
+
+## 3. Classes
+
+| Class | Role | Theme / skills |
+|---|---|---|
+| **Frost Witch** | Caster | Ice bolts, blizzards, freeze and shatter. **Build this class first.** |
+| Nutcracker Knight | Tank / melee | Wooden shield block, crushing jaw strikes |
+| Toymaker | Summoner | Clockwork soldiers, wind-up turrets, exploding jack-in-the-boxes |
+| Reindeer Ranger | Ranged | Bow, reindeer companion, antler charge |
+| Candlemonk | Support / holy | Warmth auras, healing light, bonus damage vs. demons |
+
+### Frost Witch starter kit (for the slice)
+- **Left click: Ice Shard.** A basic projectile. No cost.
+- **Right click: Frost Nova.** An area burst that slows enemies. Mana cost and short cooldown.
+- **Key 1: Blizzard.** Damage over time in a target area.
+- **Key 2: Shatter.** Frozen enemies explode, dealing area damage.
+- Status effect **Chilled** (slowed); enough stacks turn it into **Frozen** (stunned). Frozen enemies take bonus damage from Shatter.
+
+---
+
+## 4. Loot and items
+
+Loot is the heart of the game, and the Christmas theme should show up most here.
+
+- **Drops appear as wrapped presents.** The player clicks or walks over one to "unwrap" it with a short animation and sound. Rarity is shown by the wrapping:
+  - Brown paper: **Common** (white text)
+  - Red ribbon: **Magic** (blue text, 1–2 affixes)
+  - Gold foil: **Rare** (yellow text, 3–5 affixes, generated name)
+  - Glowing star paper: **Legendary** (orange text, unique effect)
+- **Gold = chocolate coins.** The stash is a **stocking**.
+- **Ornament sockets:** Gear can have 0–3 sockets. Example ornaments: glass bauble (+fire damage), silver star (+light radius), frozen pinecone (+freeze chance).
+- **Item slots (slice):** weapon, helm, chest, gloves, boots, amulet, 2 rings.
+- **Affix examples:** +damage, +attack speed, +max health, +mana, +cold damage, +chill chance, +light radius, +warmth retention, +movement speed.
+- **Sets (later):** "Saint Nicholas's Regalia", "Krampus's Trophies".
+- Item generation must be **data-driven**: base items, affixes and rarity weights live in data files (JSON or similar), not hard-coded.
+
+---
+
+## 5. Signature mechanics
+
+1. **Warmth meter (outdoors only):** Drains slowly in the cold. Campfires, lit windows, shrines and some skills refill it. When it's low, the player moves slower and takes more damage. When it's at zero, the player takes damage over time.
+2. **Light vs. dark:** Lantern shrines out in the world can be relit. A lit shrine makes the area around it safer (fewer spawns, warmth regenerates) and works as a **waypoint**.
+3. **Lantern waypoints:** Fast travel between lit lanterns, including ones found deep in dungeons.
+4. **Naughty/Nice meter (later):** Choices shift it. It unlocks different gear and endings.
+5. **World events (later):** "The Wild Hunt rides tonight" and "Krampus's Night March" spawn hordes with big loot.
+6. **Advent Rift (endgame, later):** A 24-floor dungeon with one modifier per floor. Floor 24 drops a "Christmas Morning" chest.
+7. **Krampus's Basket (later):** Some elites grab the player. The player mashes a key to escape.
+
+---
+
+## 6. Enemies (for the slice)
+
+| Enemy | Where | Behavior |
+|---|---|---|
+| Feral Snowman | Outdoors | Slow melee, takes heavy hits |
+| Frost Wolf | Outdoors | Fast, attacks in packs of 3–5 |
+| Possessed Caroler | Crypt | Ranged "sonic" attack from a distance |
+| Frost Ghoul | Crypt | Standard melee swarmer |
+| Coal Imp | Crypt | Weak and fast, explodes in embers when it dies |
+| **The Coal Bishop** (boss) | Bottom of the crypt | Phase 1: coal projectiles plus summons imps. Phase 2 (under 50% health): fire waves along the floor, moves faster. |
+
+Enemies get **elite variants** with a name, glowing outline, 1–2 modifiers (e.g. *Frenzied*, *Burning*, *Frozen Aura*) and better loot.
+
+---
+
+## 7. Proposed tech stack (confirm with the user)
+
+**Default proposal: a browser game.** It's quick to iterate on, needs no installs to play, and is easy for Claude Code to run and test.
+
+- **TypeScript + Phaser 3 + Vite**
+- **Isometric view** (2:1 diamond tiles) with click-to-move and pathfinding (A* on the tile grid)
+- **Placeholder art first:** Simple shapes and colors, or free CC0 assets if the user provides them. Don't block on art.
+- **Data-driven content:** `/data/*.json` for items, affixes, enemies, skills, loot tables.
+
+**Alternative:** **Godot 4** (GDScript) is a good fit if the user wants a desktop game and a proper editor. Keep the same design and milestones.
+
+### Suggested architecture (browser version)
+```
+src/
+  main.ts                # Phaser game config
+  scenes/                # Boot, Overworld, Dungeon, UI (overlay), GameOver
+  systems/               # combat, loot, inventory, pathfinding, warmth, spawning, dungeon-gen
+  entities/              # Player, Enemy, Projectile, Pickup (present)
+  skills/                # IceShard, FrostNova, Blizzard, Shatter
+  ui/                    # HUD (health/mana/warmth orbs), inventory, tooltips, skill bar
+  data/                  # JSON: items, affixes, enemies, skills, lootTables
+```
+
+Principles:
+- Keep game logic separate from rendering where reasonable, so things like loot generation, damage math and dungeon generation can be unit-tested.
+- One `GameState` object (player stats, inventory, gold, lit shrines, current zone) that can be saved to `localStorage`.
+- Use a seedable random-number generator for dungeon generation and loot, so bugs can be reproduced.
+
+---
+
+## 8. Milestones
+
+### Milestone 1: Vertical slice (the current goal)
+A small piece of Region 1 that feels like Diablo.
+
+**M1.1 Movement and camera**
+- Isometric tile map of a small village area, with the camera following the player
+- Click-to-move with pathfinding around obstacles. Holding the mouse button keeps moving toward the cursor.
+
+**M1.2 Combat**
+- Frost Witch with Ice Shard and Frost Nova
+- Feral Snowmen and Frost Wolves with basic AI (idle → chase → attack)
+- Health and mana, health bars on enemies, floating damage numbers
+- Player death leads to a respawn at the last lantern
+
+**M1.3 Loot and inventory**
+- Enemies drop presents according to the rarity rules, plus chocolate coins
+- Unwrap interaction, then the item appears with colored name text
+- Grid inventory, equip slots, hover tooltips that compare an item with what's equipped
+- Equipped stats actually change the player's damage, health and so on
+
+**M1.4 HUD**
+- Health orb, mana orb, warmth bar, skill bar with cooldowns, gold counter
+
+**M1.5 Warmth and shrines**
+- Warmth drains outdoors and refills near campfires
+- One lantern shrine that can be relit and becomes a waypoint
+
+**M1.6 The church crypt**
+- Crypt entrance in the village, with a transition to the dungeon scene
+- Procedurally generated catacomb floors (rooms and corridors), **3 floors**, stairs down
+- Darker lighting with a player light radius
+- Crypt enemies: Ghouls, Carolers, Coal Imps, plus occasional elites
+- Floor 3 ends in the **Coal Bishop** boss fight, which guarantees a Rare or better drop
+
+**M1.7 Polish**
+- Blizzard and Shatter skills, freeze and shatter combo
+- Simple level-up system (XP, +stats on level-up)
+- Save and load to localStorage
+- Sound effects hooks (placeholders are fine)
+
+**Definition of done for M1:** You can start in the village, fight outdoors, collect and equip loot, relight a shrine, enter the crypt, descend 3 procedural floors and kill the Coal Bishop. There are no console errors and it runs at a stable frame rate.
+
+### Later milestones (don't start yet)
+- M2: The rest of Region 1 (more dungeons, side quests, merchant, stash)
+- M3: Regions 2–3, more enemy types, more skills, sockets and ornaments
+- M4: Region 4 and the Workshop Descent, Krampus
+- M5: More classes, Naughty/Nice meter, world events, Advent Rift endgame
+
+---
+
+## 9. Constraints and notes
+
+- **Original content only.** Use folklore figures (Saint Nicholas, Krampus, Frau Perchta, the Yule Cat, the Yule Lads, Jack Frost), which are public domain. **Don't** use trademarked or copyrighted Christmas characters (for example, no named film or TV characters, and no named reindeer from songs or specials). Generic reindeer, elves and snowmen are fine.
+- Prioritize **feel**: responsive movement, satisfying hits (small screen shake, hit flash), satisfying present unwrapping.
+- At the end of each sub-milestone, stop so the user can commit. Claude never commits (see section 10).
+- When there are several reasonable choices, choose the simplest one, note it in section 10, and keep moving.
+
+---
+
+## 10. Decisions log
+
+| Date | Decision | Why |
+|---|---|---|
+| 2026-12-14 | Combined story: Long Night (outdoors) + Corrupted Workshop (main dungeon) | User wanted both open world and catacombs |
+| 2026-12-14 | Frost Witch is the first class | Most visually showy, good for the slice |
+| 2026-12-14 | Tech stack: TypeScript + Phaser 3 + Vite | Fast iteration, runs in a browser, easy to test |
+| 2026-12-14 | Scope: Milestone 1 only, playable by **2026-12-21** | User deadline. Cut polish (M1.7) before cutting the M1 definition of done |
+| 2026-12-14 | Placeholder art drawn in code | Don't block on art. Swap in real assets after M1 |
+| 2026-12-14 | Co-op "maybe later": simulation is deterministic and separate from input and rendering (input becomes commands, fixed-timestep sim, seeded RNG) | Keeps networking possible without a rewrite |
+| 2026-12-14 | World units are tiles (tile x,y covers [x,x+1)×[y,y+1)); 64×32 iso diamonds; sim steps at a fixed 60 Hz and the renderer interpolates | Simple, deterministic, smooth at any frame rate |
+| 2026-12-14 | Maps are handcrafted as JSON layers (rects, points, seeded scatter), not ASCII art | Easy to edit precisely, and still data-driven |
+| 2026-12-14 | Releasing the mouse lets the player finish walking to the last target (Diablo-like) | Feels responsive without stopping dead |
+| 2026-12-14 | **Claude does not commit.** The user makes every commit. This replaces "commit at the end of each sub-milestone" in section 9 | Keeps the GitHub contributors list clean |
+
+## 11. Open questions for the user
+- Solo or with a team?
+- After M1: which asset pack to use in place of the placeholders?

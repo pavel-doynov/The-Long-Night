@@ -1,0 +1,43 @@
+{
+  "snow": { "walkable": true, "color": "#8b99b4" },
+  "path": { "walkable": true, "color": "#5f6070" },
+  "field": { "walkable": true, "color": "#7b839c", "pattern": "furrows" },
+  "ice": { "walkable": false, "color": "#4f6f96", "pattern": "ice" },
+  "bridge": { "walkable": true, "color": "#4e3c2f", "pattern": "planks" },
+  "crypt": { "walkable": true, "color": "#16151c", "pattern": "stairs" },
+  "tree": { "walkable": false, "color": "#8b99b4", "prop": "tree" },
+  "rock": { "walkable": false, "color": "#8b99b4", "prop": "rock" },
+  "tomb": { "walkable": false, "color": "#8b99b4", "prop": "tomb" },
+  "house": {
+    "walkable": false,
+    "color": "#5f6070",
+    "prop": "block",
+    "block": { "height": 44, "wall": "#4a3426", "top": "#d3dcec", "windows": true }
+  },
+  "church": {
+    "walkable": false,
+    "color": "#5f6070",
+    "prop": "block",
+    "block": { "height": 64, "wall": "#4b4d5a", "top": "#c4ccdb", "windows": true }
+  },
+  "steeple": {
+    "walkable": false,
+    "color": "#5f6070",
+    "prop": "block",
+    "block": { "height": 140, "wall": "#41424d", "top": "#24252d" }
+  },
+  "well": {
+    "walkable": false,
+    "color": "#5f6070",
+    "prop": "block",
+    "block": { "height": 14, "wall": "#575865", "top": "#0e1116" }
+  },
+  "stall": {
+    "walkable": false,
+    "color": "#5f6070",
+    "prop": "block",
+    "block": { "height": 22, "wall": "#5a3a29", "top": "#7a2a2a" }
+  },
+  "shrine": { "walkable": false, "color": "#5f6070", "prop": "shrine" },
+  "campfire": { "walkable": false, "color": "#5f6070", "prop": "campfire" }
+}

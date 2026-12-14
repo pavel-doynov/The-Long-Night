@@ -1,0 +1,62 @@
+{
+  "id": "village",
+  "name": "Hollowmere Village",
+  "width": 48,
+  "height": 48,
+  "seed": 1225,
+  "fill": "snow",
+  "layers": [
+    { "tile": "field", "rect": [38, 4, 7, 10] },
+    { "tile": "field", "rect": [38, 36, 7, 8] },
+
+    { "tile": "path", "rect": [2, 30, 44, 2] },
+    { "tile": "path", "rect": [22, 13, 2, 33] },
+    { "tile": "path", "rect": [16, 24, 12, 12] },
+    { "tile": "path", "rect": [12, 23, 4, 1] },
+    { "tile": "path", "rect": [12, 27, 4, 1] },
+    { "tile": "path", "rect": [12, 34, 4, 1] },
+    { "tile": "path", "rect": [12, 39, 10, 1] },
+    { "tile": "path", "rect": [16, 19, 6, 1] },
+    { "tile": "path", "rect": [28, 25, 1, 1] },
+    { "tile": "path", "rect": [28, 36, 1, 1] },
+    { "tile": "path", "rect": [41, 27, 1, 3] },
+
+    { "tile": "ice", "rect": [34, 0, 2, 48] },
+    { "tile": "bridge", "rect": [34, 30, 2, 2] },
+    { "tile": "tree", "border": 2 },
+
+    { "tile": "house", "rect": [8, 22, 4, 3] },
+    { "tile": "house", "rect": [8, 26, 4, 3] },
+    { "tile": "house", "rect": [8, 33, 4, 3] },
+    { "tile": "house", "rect": [9, 38, 3, 3] },
+    { "tile": "house", "rect": [13, 18, 3, 3] },
+    { "tile": "house", "rect": [29, 24, 3, 3] },
+    { "tile": "house", "rect": [29, 35, 3, 3] },
+    { "tile": "house", "rect": [40, 24, 3, 3] },
+
+    { "tile": "church", "rect": [18, 7, 8, 6] },
+    { "tile": "steeple", "points": [[21, 8]] },
+    { "tile": "stall", "points": [[17, 26], [18, 26], [26, 33], [26, 34]] },
+    { "tile": "well", "points": [[25, 27]] },
+
+    { "scatter": "tree", "rect": [2, 2, 10, 12], "density": 0.3 },
+    { "scatter": "tree", "rect": [30, 2, 4, 10], "density": 0.25 },
+    { "scatter": "tree", "rect": [2, 16, 6, 12], "density": 0.2 },
+    { "scatter": "tree", "rect": [2, 40, 18, 6], "density": 0.25 },
+    { "scatter": "tree", "rect": [26, 38, 8, 8], "density": 0.2 },
+    { "scatter": "tree", "rect": [36, 14, 10, 8], "density": 0.15 },
+    { "scatter": "tree", "rect": [36, 44, 10, 2], "density": 0.3 },
+    { "scatter": "rock", "rect": [36, 22, 10, 14], "density": 0.04 },
+
+    {
+      "tile": "tomb",
+      "points": [[15, 9], [15, 11], [15, 13], [13, 10], [13, 12], [27, 9], [27, 11], [29, 10], [29, 12], [27, 13]]
+    }
+  ],
+  "markers": {
+    "spawn": [22.5, 43.5],
+    "shrine": [25, 42],
+    "crypt": [22, 13],
+    "campfires": [[19, 33], [40, 33]]
+  }
+}
