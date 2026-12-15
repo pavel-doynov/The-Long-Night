@@ -1,0 +1,14 @@
+{
+  "max": 100,
+  "drain": 0.9,
+  "low": 30,
+  "slow": 0.82,
+  "vulnerable": 1.25,
+  "frostbite": 3,
+  "heat": {
+    "campfire": { "radius": 4.8, "rate": 16 },
+    "lantern": { "radius": 6.5, "rate": 12 },
+    "house": { "radius": 1.4, "rate": 4 }
+  },
+  "sanctuary": 8
+}

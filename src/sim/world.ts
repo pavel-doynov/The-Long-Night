@@ -2,6 +2,7 @@ import type { Grid } from '../systems/grid';
 import { hasLineOfSight, nearestWalkable, planPath } from '../systems/pathfinding';
 import { createActor, type Actor } from './actor';
 import { alertGroup, sendHome, think } from './ai';
+import { heatAt, tickWarmth, type HeatSource } from './cold';
 import type { CombatDefs, SkillDef, SkillId, SpawnGroup } from './defs';
 import { addToBag, createInventory, defaultSlot, findItem, moveItem, SLOT_IDS, type Destination, type Inventory, type SlotId } from './inventory';
 import { plainItem, rollItem, rollRarity, type Item, type Rarity } from './items';
@@ -27,6 +28,9 @@ const REACH = 0.95;
 /** Presents open by themselves when walked over; coins are gathered from a little further. */
 const WALK_OVER = 0.6;
 const COIN_REACH = 1.1;
+/** How close she has to be to a lantern to light it or travel from it. */
+const LANTERN_REACH = 1.5;
+const TRAVEL_REACH = 3;
 /** Fresh drops can't be touched until they've landed. */
 const LAND_SECONDS = 0.45;
 export const UNWRAP_SECONDS = 0.5;
@@ -52,8 +56,10 @@ export type Command =
   | { type: 'cast'; actorId: number; skill: SkillId; x: number; y: number }
   /** Rise at the last lantern after dying. */
   | { type: 'respawn'; actorId: number }
-  /** Walk to something on the ground, then open it or pick it up. */
-  | { type: 'interact'; actorId: number; dropId: number }
+  /** Walk to a drop or a lantern, then open it, pick it up, light it or use it. */
+  | { type: 'interact'; actorId: number; targetId: number }
+  /** From beside one lit lantern to another. */
+  | { type: 'travel'; actorId: number; lanternId: number }
   /** Move an owned item within the bag, onto the body, or out onto the ground. */
   | { type: 'moveItem'; actorId: number; itemId: number; to: Destination }
   /** Wear an item from the bag in its natural slot. */
@@ -78,7 +84,26 @@ export type SimEvent =
   | { type: 'coins'; actorId: number; amount: number; x: number; y: number }
   | { type: 'pickup'; actorId: number; item: Item }
   | { type: 'bagFull'; actorId: number }
+  | { type: 'frostbite'; actorId: number; amount: number }
+  | { type: 'lanternLit'; actorId: number; lanternId: number }
+  /** She has reached a lit lantern and may choose where to go. */
+  | { type: 'lanternUse'; actorId: number; lanternId: number }
+  | { type: 'travel'; actorId: number; lanternId: number }
   | { type: 'respawn'; actorId: number };
+
+/** A lantern shrine in the world. Once lit it gives heat, keeps packs away and is a waypoint. */
+export interface Lantern {
+  id: number;
+  key: string;
+  name: string;
+  /** Middle of its tile. */
+  x: number;
+  y: number;
+  /** Where someone using it stands, or arrives. */
+  standX: number;
+  standY: number;
+  lit: boolean;
+}
 
 /** Something lying on the ground: coins, a wrapped present, or an item. */
 export interface Drop {
@@ -138,6 +163,14 @@ export interface WorldOptions {
   defs: CombatDefs;
   /** What blocks sight and projectiles. Defaults to the walkability grid. */
   sight?: Grid;
+  lanterns?: readonly { key: string; name: string; at: readonly [number, number] }[];
+  /** Outdoors: warmth drains except near these. Leave out for places without cold. */
+  outdoors?: {
+    /** Tiles with a campfire. */
+    campfires: readonly (readonly [number, number])[];
+    /** Footprints of buildings with a fire inside. */
+    houses: readonly { x: number; y: number; w: number; h: number }[];
+  };
 }
 
 /** How fast an actor casts: 1 is normal. */
@@ -150,6 +183,10 @@ export class World {
   readonly actors = new Map<number, Actor>();
   readonly projectiles = new Map<number, Projectile>();
   readonly drops = new Map<number, Drop>();
+  readonly lanterns = new Map<number, Lantern>();
+  /** Whether warmth drains here. */
+  readonly outdoors: boolean;
+  private readonly heat: HeatSource[] = [];
   readonly rng: Rng;
   readonly defs: CombatDefs;
   readonly sight: Grid;
@@ -173,6 +210,15 @@ export class World {
     this.lootRng = new Rng(seed ^ 0x9e3779b9);
     this.defs = options.defs;
     this.sight = options.sight ?? grid;
+    this.outdoors = !!options.outdoors;
+    const { campfire, house } = this.defs.warmth.heat;
+    for (const [x, y] of options.outdoors?.campfires ?? []) this.heat.push({ x: x + 0.5, y: y + 0.5, w: 0, h: 0, ...campfire });
+    for (const h of options.outdoors?.houses ?? []) this.heat.push({ x: h.x, y: h.y, w: h.w, h: h.h, ...house });
+    for (const { key, name, at } of options.lanterns ?? []) {
+      const stand = nearestWalkable(grid, at[0], at[1]) ?? { x: at[0], y: at[1] };
+      const id = this.nextId++;
+      this.lanterns.set(id, { id, key, name, x: at[0] + 0.5, y: at[1] + 0.5, standX: stand.x + 0.5, standY: stand.y + 0.5, lit: false });
+    }
   }
 
   addPlayer(x: number, y: number): Actor {
@@ -190,6 +236,7 @@ export class World {
       mana: d.mana,
       maxMana: d.mana,
       inventory: createInventory(),
+      warmth: this.defs.warmth.max,
     });
     this.actors.set(actor.id, actor);
     for (const base of this.defs.loot.starter) {
@@ -286,12 +333,15 @@ export class World {
       a.sinceHurt += dt;
       a.guard = Math.max(0, a.guard - dt);
       if (a.dead) a.deadTime += dt;
-      else if (a.kind === 'player') this.stepPlayer(a, dt);
+      else if (a.kind === 'player') {
+        this.stepPlayer(a, dt);
+        this.stepWarmth(a, dt);
+      }
       else think(this, a, dt);
     }
     for (const a of actors) {
       if (a.dead) continue;
-      followPath(a, dt);
+      followPath(a, dt, a.cold ? this.defs.warmth.slow : 1);
       tickKnockback(this.grid, a, dt);
       tickStatus(a, dt);
     }
@@ -306,7 +356,8 @@ export class World {
   /** Hurt an actor. Returns the damage dealt. */
   damage(target: Actor, amount: number, opts: { chill?: number; knockback?: number; fromX: number; fromY: number }): number {
     if (target.dead || target.guard > 0) return 0;
-    if (target.stats.armor > 0) amount = Math.max(1, Math.round(amount * armorFactor(target.stats.armor)));
+    if (target.cold) amount *= this.defs.warmth.vulnerable;
+    if (target.kind === 'player') amount = Math.max(1, Math.round(amount * armorFactor(target.stats.armor)));
     target.hp = Math.max(0, target.hp - amount);
     target.sinceHurt = 0;
     const d = Math.hypot(target.x - opts.fromX, target.y - opts.fromY);
@@ -339,6 +390,56 @@ export class World {
       if (pack) pack.alive--;
       this.dropLoot(a);
     }
+  }
+
+  // -- Cold and lanterns ------------------------------------------------------------------------
+
+  private stepWarmth(a: Actor, dt: number): void {
+    if (!this.outdoors) return;
+    const bite = tickWarmth(a, this.defs.warmth, heatAt(this.heat, a.x, a.y), dt);
+    if (bite <= 0) return;
+    // Cold gets through armor, and nothing heals while it does.
+    a.hp = Math.max(0, a.hp - bite);
+    a.sinceHurt = 0;
+    this.emit({ type: 'frostbite', actorId: a.id, amount: bite });
+    if (a.hp <= 0) this.kill(a);
+  }
+
+  /** Walk up to a lantern. The first touch lights it; after that it offers the way to others. */
+  private reachLantern(a: Actor, l: Lantern): void {
+    if (Math.hypot(l.x - a.x, l.y - a.y) > LANTERN_REACH) {
+      if (a.path.length > 0) return;
+      a.path = planPath(this.grid, a, { x: l.standX, y: l.standY }, a.radius);
+      if (a.path.length === 0) a.interactTarget = null;
+      return;
+    }
+    a.interactTarget = null;
+    halt(a);
+    face(a, l.x, l.y);
+    this.respawnPoint = { x: l.standX, y: l.standY };
+    if (l.lit) {
+      this.emit({ type: 'lanternUse', actorId: a.id, lanternId: l.id });
+      return;
+    }
+    this.lightLantern(l);
+    a.warmth = this.defs.warmth.max;
+    this.emit({ type: 'lanternLit', actorId: a.id, lanternId: l.id });
+  }
+
+  private lightLantern(l: Lantern): void {
+    l.lit = true;
+    this.heat.push({ x: l.x, y: l.y, w: 0, h: 0, ...this.defs.warmth.heat.lantern });
+  }
+
+  private travel(a: Actor, lanternId: number): void {
+    const to = this.lanterns.get(lanternId);
+    const from = [...this.lanterns.values()].find((l) => l.lit && Math.hypot(l.x - a.x, l.y - a.y) <= TRAVEL_REACH);
+    if (!to?.lit || !from || from === to) return;
+    a.cast = null;
+    a.attackTarget = a.interactTarget = null;
+    this.place(a, to.standX, to.standY);
+    this.respawnPoint = { x: to.standX, y: to.standY };
+    this.emit({ type: 'travel', actorId: a.id, lanternId: to.id });
   }
 
   // -- Loot -------------------------------------------------------------------------------------
@@ -421,8 +522,10 @@ export class World {
   }
 
   /** Walk to the chosen drop, then open it or pick it up. */
-  private reachFor(a: Actor, dropId: number): void {
-    const d = this.drops.get(dropId);
+  private reachFor(a: Actor, targetId: number): void {
+    const lantern = this.lanterns.get(targetId);
+    if (lantern) return this.reachLantern(a, lantern);
+    const d = this.drops.get(targetId);
     if (!d || d.opening !== null) {
       a.interactTarget = null;
       return;
@@ -494,9 +597,12 @@ export class World {
         a.interactTarget = null;
         break;
       case 'interact':
-        if (a.interactTarget !== cmd.dropId) a.path = [];
-        a.interactTarget = cmd.dropId;
+        if (a.interactTarget !== cmd.targetId) a.path = [];
+        a.interactTarget = cmd.targetId;
         a.attackTarget = null;
+        break;
+      case 'travel':
+        this.travel(a, cmd.lanternId);
         break;
       case 'moveItem':
         if (a.inventory) this.rearrange(a, a.inventory, cmd.itemId, cmd.to);
@@ -690,6 +796,9 @@ export class World {
     a.hp = a.maxHp;
     a.mana = a.maxMana;
     a.chill = a.chillTime = a.frozen = 0;
+    a.warmth = this.defs.warmth.max;
+    a.cold = false;
+    a.frostbite = 0;
     a.cooldowns = {};
     a.guard = this.defs.player.respawnGuard;
     this.place(a, this.respawnPoint.x, this.respawnPoint.y);
@@ -706,7 +815,8 @@ export class World {
       const watched = [...this.actors.values()].some(
         (a) => a.kind === 'player' && Math.hypot(a.x - x, a.y - y) < PACK_RESPAWN_DISTANCE,
       );
-      if (!watched) this.spawnPack(p);
+      const lit = [...this.lanterns.values()].some((l) => l.lit && Math.hypot(l.x - x, l.y - y) < this.defs.warmth.sanctuary);
+      if (!watched && !lit) this.spawnPack(p);
     }
   }
 

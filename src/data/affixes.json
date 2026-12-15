@@ -3,6 +3,7 @@
   "frosty": { "kind": "prefix", "name": "Frosty", "stat": "coldDamage", "range": [1, 3], "types": ["weapon", "gloves", "amulet", "ring"], "weight": 100 },
   "biting": { "kind": "prefix", "name": "Biting", "stat": "chillChance", "range": [10, 25], "types": ["weapon", "gloves", "helm", "amulet", "ring"], "weight": 80 },
   "sturdy": { "kind": "prefix", "name": "Sturdy", "stat": "armor", "range": [3, 8], "types": ["helm", "chest", "gloves", "boots"], "weight": 100 },
+  "woolen": { "kind": "prefix", "name": "Woolen", "stat": "warmthRetention", "range": [12, 26], "types": ["helm", "chest", "gloves", "boots"], "weight": 90 },
   "gleaming": { "kind": "prefix", "name": "Gleaming", "stat": "lightRadius", "range": [10, 25], "types": ["weapon", "helm", "chest", "amulet", "ring"], "weight": 60 },
   "dreaming": { "kind": "prefix", "name": "Dreaming", "stat": "maxMana", "range": [6, 15], "types": ["weapon", "helm", "chest", "boots", "amulet", "ring"], "weight": 80 },
 

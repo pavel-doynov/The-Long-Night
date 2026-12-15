@@ -28,6 +28,7 @@ export class CombatFx {
   private readonly chips: Phaser.GameObjects.Particles.ParticleEmitter;
   private readonly sparkle: Phaser.GameObjects.Particles.ParticleEmitter;
   private readonly chunks: Phaser.GameObjects.Particles.ParticleEmitter;
+  private readonly embers: Phaser.GameObjects.Particles.ParticleEmitter;
   private readonly scraps: Record<Rarity, Phaser.GameObjects.Particles.ParticleEmitter>;
   private trauma = 0;
   private shakeTime = 0;
@@ -72,6 +73,18 @@ export class CombatFx {
         alpha: { start: 1, end: 0.1 },
       })
       .setDepth(airDepth);
+    this.embers = scene.add
+      .particles(0, 0, 'dot', {
+        emitting: false,
+        lifespan: { min: 700, max: 1700 },
+        speed: { min: 30, max: 150 },
+        gravityY: -40,
+        scale: { start: 1.5, end: 0.2 },
+        alpha: { start: 1, end: 0 },
+        tint: [0xffe08a, 0xffb050, 0xff8a3a],
+        blendMode: Phaser.BlendModes.ADD,
+      })
+      .setDepth(airDepth);
     const paper = (rarity: Rarity) =>
       scene.add
         .particles(0, 0, 'scrap', {
@@ -87,6 +100,22 @@ export class CombatFx {
         })
         .setDepth(airDepth);
     this.scraps = { common: paper('common'), magic: paper('magic'), rare: paper('rare'), legendary: paper('legendary') };
+  }
+
+  /** A lantern catches: warm light rolls outward and pushes the dark back. */
+  ignite(x: number, y: number, z: number, reach: number): void {
+    const { scene } = this;
+    const s = worldToScreen(x, y);
+    const sx = (reach * CIRCLE_X * 2) / 320;
+    const sy = (reach * CIRCLE_Y * 2) / 160;
+    for (let i = 0; i < 2; i++) {
+      const wave = scene.add.image(s.x, s.y, 'nova_wave').setTint(0xffb050).setBlendMode(Phaser.BlendModes.ADD).setDepth(this.depths.groundFx).setScale(sx * 0.08, sy * 0.08).setAlpha(0);
+      scene.tweens.add({ targets: wave, scaleX: sx, scaleY: sy, delay: i * 180, duration: 1100, ease: 'Cubic.easeOut', onStart: () => wave.setAlpha(0.8) });
+      scene.tweens.add({ targets: wave, alpha: 0, delay: i * 180 + 420, duration: 700, onComplete: () => wave.destroy() });
+    }
+    this.embers.explode(46, s.x, s.y - z);
+    this.flash(x, y, z, 0xffe2b0, 620, 1, 1500);
+    this.shake(0.3);
   }
 
   /** Wrapping paper flies off. Better finds make more of a show. */

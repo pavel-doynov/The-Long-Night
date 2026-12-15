@@ -26,9 +26,9 @@ export function face(a: Actor, x: number, y: number): void {
   a.dirY = (y - a.y) / d;
 }
 
-/** Walk along the actor's path for one step. */
-export function followPath(a: Actor, dt: number): void {
-  const top = a.speed * a.pace * speedFactor(a);
+/** Walk along the actor's path for one step. `pace` is an extra share of its speed. */
+export function followPath(a: Actor, dt: number, pace = 1): void {
+  const top = a.speed * a.pace * pace * speedFactor(a);
   if (a.path.length === 0 || top <= 0) {
     a.vel = 0;
     a.moving = false;

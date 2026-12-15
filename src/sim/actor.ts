@@ -69,6 +69,15 @@ export interface Actor {
   /** Seconds it can't be hurt (after respawning). */
   guard: number;
 
+  /** Players only: 0 is freezing to death. */
+  warmth: number;
+  /** Near a source of heat. */
+  warming: boolean;
+  /** Low on warmth: slower, and hurt more. */
+  cold: boolean;
+  /** Seconds towards the next bite of frost once warmth has run out. */
+  frostbite: number;
+
   /** Chill stacks, and seconds until they wear off. */
   chill: number;
   chillTime: number;
@@ -79,7 +88,7 @@ export interface Actor {
   cast: CastState | null;
   /** Enemy the player has been told to attack, until one shot is fired. */
   attackTarget: number | null;
-  /** Something on the ground the player is walking over to open or pick up. */
+  /** A drop or lantern the player is walking over to use. */
   interactTarget: number | null;
   ai: AiState | null;
   inventory: Inventory | null;
@@ -109,6 +118,10 @@ export function createActor(init: Required & Partial<Actor>): Actor {
     deadTime: 0,
     sinceHurt: 999,
     guard: 0,
+    warmth: 0,
+    warming: false,
+    cold: false,
+    frostbite: 0,
     chill: 0,
     chillTime: 0,
     frozen: 0,

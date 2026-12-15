@@ -3,9 +3,11 @@ import { canvasTexture, ellipse, fillPoly, linear, radial, strokePoly, type Ctx 
 import type { Actor } from '../sim/actor';
 import type { CombatDefs, SkillId } from '../sim/defs';
 import type { Item } from '../sim/items';
-import type { Command, Drop } from '../sim/world';
+import { Rng } from '../sim/rng';
+import type { Command, Drop, Lantern } from '../sim/world';
 import { InventoryPanel } from '../ui/InventoryPanel';
 import { ItemTooltip } from '../ui/ItemTooltip';
+import { LanternMenu } from '../ui/LanternMenu';
 
 export interface HudData {
   player: Actor;
@@ -14,6 +16,7 @@ export interface HudData {
   focus: () => Actor | null;
   /** The item on the ground under the cursor. */
   hoveredDrop: () => Drop | null;
+  lanterns: ReadonlyMap<number, Lantern>;
   emit: (cmd: Command) => void;
 }
 
@@ -28,6 +31,8 @@ const PAD_X = 14;
 const PAD_TOP = 12;
 const PAD_BOTTOM = 28;
 const FONT = 'Georgia, serif';
+/** The warmth bar, lying along the top of the skill bar. */
+const WARMTH_H = 14;
 
 interface Slot {
   skill: SkillId | null;
@@ -77,6 +82,17 @@ export class HudScene extends Phaser.Scene {
   private help!: Phaser.GameObjects.Text;
   private panel = new Phaser.Geom.Rectangle();
   private inventory!: InventoryPanel;
+  private lanternMenu!: LanternMenu;
+  private frost!: Phaser.GameObjects.Image;
+  private frostShown = 0;
+  private warmth!: Phaser.GameObjects.Container;
+  private warmthFill!: Phaser.GameObjects.Image;
+  private warmthGlow!: Phaser.GameObjects.Rectangle;
+  private warmthIcon!: Phaser.GameObjects.Image;
+  private warmthWidth = 0;
+  private warmthBox = new Phaser.Geom.Rectangle();
+  private warnedCold = false;
+  private warnedFreezing = false;
   private itemTip!: ItemTooltip;
   private coinBox!: Phaser.GameObjects.Container;
   private coinText!: Phaser.GameObjects.Text;
@@ -97,9 +113,13 @@ export class HudScene extends Phaser.Scene {
     makeTextures(this);
 
     this.hurt = this.add.image(0, 0, 'hud_hurt').setOrigin(0).setAlpha(0);
+    this.frost = this.add.image(0, 0, 'hud_frost').setOrigin(0).setAlpha(0);
+    this.frostShown = 0;
+    this.warnedCold = this.warnedFreezing = false;
     this.health = this.makeOrb('hud_health');
     this.mana = this.makeOrb('hud_mana');
     this.makeBar();
+    this.makeWarmthBar();
     this.tooltipBack = this.add.rectangle(0, 0, 10, 10, 0x0b0f1c, 0.95).setStrokeStyle(1.5, 0xc9a45c).setOrigin(0.5, 1);
     this.tooltipText = this.add
       .text(0, -10, '', { fontFamily: FONT, fontSize: '14px', color: '#e6edf8', align: 'center', lineSpacing: 3, wordWrap: { width: 320 } })
@@ -134,6 +154,7 @@ export class HudScene extends Phaser.Scene {
 
     this.itemTip = new ItemTooltip(this, data.defs.loot, 30);
     this.inventory = new InventoryPanel(this, data.player, data.defs, this.itemTip, data.emit, 20);
+    this.lanternMenu = new LanternMenu(this, data.player, data.lanterns, data.emit, 18);
     this.coinText = this.add.text(-34, 0, '0', { fontFamily: FONT, fontSize: '19px', color: '#ffdf94', stroke: '#0a0d18', strokeThickness: 4 }).setOrigin(1, 0.5);
     this.coinBox = this.add.container(0, 26, [this.add.image(-16, 0, 'coin').setDisplaySize(26, 26), this.coinText]);
     this.coinsShown = data.player.inventory!.coins;
@@ -146,7 +167,10 @@ export class HudScene extends Phaser.Scene {
     this.input.on('pointerdown', this.onPointerDown, this);
     this.input.on('pointerup', (p: Phaser.Input.Pointer) => this.inventory.onUp(p));
     this.input.keyboard?.on('keydown-I', () => this.toggleBag());
-    this.input.keyboard?.on('keydown-ESC', () => this.inventory.toggle(false));
+    this.input.keyboard?.on('keydown-ESC', () => {
+      this.inventory.toggle(false);
+      this.lanternMenu.hide();
+    });
 
     this.layout();
     this.scale.on('resize', this.layout, this);
@@ -157,6 +181,11 @@ export class HudScene extends Phaser.Scene {
     if (this.info.player.dead) return;
     if (p.button === 0 && SLOTS[this.slotAt(p.x, p.y)]?.bag && !this.inventory.holding) {
       this.toggleBag();
+      return;
+    }
+    if (!this.inventory.holding && !this.inventory.contains(p.x, p.y) && this.lanternMenu.contains(p.x, p.y)) {
+      this.clickUsedOn = this.game.loop.frame;
+      if (p.button === 0) this.lanternMenu.onDown(p.x, p.y);
       return;
     }
     if (this.inventory.holding || this.inventory.contains(p.x, p.y)) this.clickUsedOn = this.game.loop.frame;
@@ -179,7 +208,22 @@ export class HudScene extends Phaser.Scene {
   say(text: string, color = '#ffffff', seconds = 2): void {
     this.tweens.killTweensOf(this.message);
     this.message.setText(text).setColor(color).setAlpha(1);
+    // Sit above the help line while that's showing, however many lines it wraps to.
+    if (this.help.alpha > 0.05) this.message.setY(Math.min(this.message.y, this.help.y - this.help.height - 6));
     this.tweens.add({ targets: this.message, alpha: 0, delay: seconds * 1000, duration: 500 });
+  }
+
+  onLanternLit(l: Lantern): void {
+    const first = [...this.info.lanterns.values()].filter((o) => o.lit).length === 1;
+    this.say(first ? `The ${l.name} lantern burns again\nYou will rise here if you fall. Light others to travel between them.` : `The ${l.name} lantern burns again`, '#ffe2a0', first ? 6 : 3);
+  }
+
+  openLanterns(lanternId: number): void {
+    this.lanternMenu.show(lanternId);
+  }
+
+  onFrostbite(): void {
+    this.frostShown = Math.min(1.25, this.frostShown + 0.3);
   }
 
   onPickup(item: Item): void {
@@ -190,7 +234,7 @@ export class HudScene extends Phaser.Scene {
   /** True over the orbs, skill bar and bag, so clicks there don't send her walking. */
   covers(x: number, y: number): boolean {
     const inOrb = (o: Orb) => Phaser.Math.Distance.Between(x, y, o.root.x, o.root.y) < (ORB / 2) * o.root.scale;
-    if (this.inventory.holding || this.inventory.contains(x, y) || this.clickUsedOn === this.game.loop.frame) return true;
+    if (this.inventory.holding || this.inventory.contains(x, y) || this.lanternMenu.contains(x, y) || this.clickUsedOn === this.game.loop.frame) return true;
     return this.panel.contains(x, y) || inOrb(this.health) || inOrb(this.mana);
   }
 
@@ -217,6 +261,7 @@ export class HudScene extends Phaser.Scene {
     this.mana.root.setRotation(Math.sin(time / 18) * this.manaFlash * 0.05);
 
     this.updateCooldowns();
+    this.updateWarmth(dt, time);
     this.updateTooltip();
 
     if (p.dead && this.inventory.open) this.inventory.toggle(false);
@@ -225,6 +270,7 @@ export class HudScene extends Phaser.Scene {
     if (ground?.item) this.itemTip.show(ground.item, p, false, 'Click to pick up', pointer.x - 22, pointer.y - 60);
     else if (!this.inventory.overItem(pointer.x, pointer.y)) this.itemTip.hide();
     this.inventory.update(pointer);
+    this.lanternMenu.update(pointer.x, pointer.y);
 
     const coins = p.inventory!.coins;
     if (coins !== this.coinsShown) {
@@ -267,13 +313,19 @@ export class HudScene extends Phaser.Scene {
     this.bar.setPosition(w / 2, h - (BAR_MARGIN + PAD_BOTTOM + SLOT / 2) * s).setScale(s);
     this.panel.setTo(w / 2 - (barWidth / 2) * s, h - (BAR_MARGIN + barHeight) * s, barWidth * s, barHeight * s);
     this.hurt.setDisplaySize(w, h);
+    this.frost.setDisplaySize(w, h);
+    this.warmthWidth = barWidth;
+    this.warmth.setPosition(w / 2 - (barWidth / 2) * s, this.panel.y - (WARMTH_H + 7) * s).setScale(s);
+    this.warmthBox.setTo(this.warmth.x - 8 * s, this.warmth.y - 6 * s, (barWidth + 16) * s, (WARMTH_H + 12) * s);
+    (this.warmth.getAt(0) as Phaser.GameObjects.Rectangle).setSize(barWidth, WARMTH_H);
+    this.lanternMenu.layout();
     this.targetBox.setX(w / 2);
     this.deathShade.setSize(w, h);
     this.death.setPosition(w / 2, h * 0.42).setScale(Math.min(1, w / 520));
     this.inventory.layout(w, h - (ORB + 20) * s);
     this.coinBox.setX(w - 12);
-    this.message.setPosition(w / 2, h - (ORB + 62) * s).setWordWrapWidth(w - 40);
-    this.help.setPosition(w / 2, h - (ORB + 26) * s).setWordWrapWidth(w - 40);
+    this.message.setPosition(w / 2, h - (ORB + 76) * s).setWordWrapWidth(w - 40);
+    this.help.setPosition(w / 2, h - (ORB + 34) * s).setWordWrapWidth(w - 40);
   }
 
   // -- Orbs -------------------------------------------------------------------------------------
@@ -351,7 +403,12 @@ export class HudScene extends Phaser.Scene {
     const { x, y } = this.input.activePointer;
     const s = this.bar.scale;
     const i = this.info.player.dead || this.inventory.holding ? -1 : this.slotAt(x, y);
-    this.tooltip.setVisible(i >= 0);
+    const onWarmth = i < 0 && !this.inventory.open && !this.info.player.dead && this.warmthBox.contains(x, y);
+    this.tooltip.setVisible(i >= 0 || onWarmth);
+    if (onWarmth) {
+      this.placeTooltip('Warmth\nDrains in the cold. Stand by a fire, a lit lantern or a house to warm up.\nLow: you move slower and take more damage. Empty: the cold hurts you.', x, this.warmthBox.y - 6);
+      return;
+    }
     if (i < 0) return;
     const slot = SLOTS[i];
     let text = `Key ${slot.label}\nEmpty. You'll learn a skill for this slot later.`;
@@ -361,11 +418,57 @@ export class HudScene extends Phaser.Scene {
       const cost = [d.mana ? `${d.mana} mana` : 'No cost', d.cooldown ? `${d.cooldown} s cooldown` : ''].filter(Boolean).join('  ·  ');
       text = `${d.name}  (${slot.label})\n${d.description}\n${damage(d.damage, this.info.player)} damage  ·  ${cost}`;
     }
+    this.placeTooltip(text, this.bar.x + (i - (SLOTS.length - 1) / 2) * (SLOT + GAP) * s, this.warmthBox.y - 6);
+  }
+
+  private placeTooltip(text: string, x: number, bottom: number): void {
     this.tooltipText.setText(text);
     const w = this.tooltipText.width + 24;
     this.tooltipBack.setSize(w, this.tooltipText.height + 20).setOrigin(0.5, 1);
-    const slotX = this.bar.x + (i - (SLOTS.length - 1) / 2) * (SLOT + GAP) * s;
-    this.tooltip.setPosition(Phaser.Math.Clamp(slotX, w / 2 + 6, this.scale.width - w / 2 - 6), this.panel.y - 8);
+    this.tooltip.setPosition(Phaser.Math.Clamp(x, w / 2 + 6, this.scale.width - w / 2 - 6), bottom);
+  }
+
+  // -- Warmth -----------------------------------------------------------------------------------
+
+  private makeWarmthBar(): void {
+    const back = this.add.rectangle(0, 0, 10, WARMTH_H, 0x0b0f1c, 0.92).setOrigin(0).setStrokeStyle(2, 0xb8924e);
+    this.warmthFill = this.add.image(2, 2, 'hud_warm').setOrigin(0);
+    this.warmthGlow = this.add.rectangle(0, 1, 5, WARMTH_H - 2, 0xfff3cf, 0.9).setOrigin(1, 0);
+    this.warmthIcon = this.add.image(0, WARMTH_H / 2, 'flame').setScale(0.6).setOrigin(0.5, 0.62);
+    this.warmth = this.add.container(0, 0, [back, this.warmthFill, this.warmthGlow, this.warmthIcon]);
+  }
+
+  private updateWarmth(dt: number, time: number): void {
+    const p = this.info.player;
+    const d = this.info.defs.warmth;
+    const f = Phaser.Math.Clamp(p.warmth / d.max, 0, 1);
+    const w = (this.warmthWidth - 4) * f;
+    const key = p.cold ? 'hud_cold' : 'hud_warm';
+    if (this.warmthFill.texture.key !== key) this.warmthFill.setTexture(key);
+    this.warmthFill.setDisplaySize(Math.max(0.01, w), WARMTH_H - 4);
+    // The tip glows while warming up, and the flame grows and shrinks with her warmth.
+    this.warmthGlow.setX(2 + w).setAlpha(p.warming && f < 1 ? 0.6 + 0.4 * Math.sin(time / 90) : 0);
+    this.warmthIcon
+      .setScale(0.46 + f * 0.26 + (p.warming ? Math.sin(time / 110) * 0.04 : 0));
+    // Tinting an orange flame blue makes it green, so fill it instead.
+    if (p.cold) this.warmthIcon.setTintFill(0x8fd0ff);
+    else this.warmthIcon.clearTint();
+
+    // Frost creeps in from the edges as she gets cold.
+    const want = p.dead ? 0 : Phaser.Math.Clamp((d.low * 1.5 - p.warmth) / (d.low * 1.5), 0, 1);
+    this.frostShown += (want - this.frostShown) * (1 - Math.exp(-dt * 3));
+    this.frost.setAlpha(Math.min(1, this.frostShown)).setVisible(this.frostShown > 0.01);
+
+    if (p.dead) return;
+    if (!p.cold) {
+      if (p.warmth > d.low * 2) this.warnedCold = this.warnedFreezing = false;
+    } else if (!this.warnedCold) {
+      this.warnedCold = true;
+      this.say('You are getting cold. Find a fire, a lit lantern or a house.', '#a8dcff', 4);
+    } else if (p.warmth <= 0 && !this.warnedFreezing) {
+      this.warnedFreezing = true;
+      this.say('You are freezing to death!', '#8fd4ff', 4);
+    }
   }
 
   private updateCooldowns(): void {
@@ -446,6 +549,49 @@ function makeTextures(scene: Phaser.Scene): void {
   canvasTexture(scene, 'hud_hurt', 512, 512, (ctx) => {
     ctx.fillStyle = radial(ctx, 256, 256, 362, [[0, 'rgba(170,10,20,0)'], [0.55, 'rgba(170,10,20,0)'], [0.82, 'rgba(160,10,20,0.5)'], [1, 'rgba(120,0,14,0.9)']]);
     ctx.fillRect(0, 0, 512, 512);
+  });
+
+  for (const [key, a, b, c] of [
+    ['hud_warm', '#ffe08a', '#ff9a34', '#b8481a'],
+    ['hud_cold', '#d8f3ff', '#62b4f0', '#24578f'],
+  ]) {
+    canvasTexture(scene, key, 32, 16, (ctx) => {
+      ctx.fillStyle = linear(ctx, 0, 0, 0, 16, [[0, a], [0.45, b], [1, c]]);
+      ctx.fillRect(0, 0, 32, 16);
+    });
+  }
+
+  // Ice growing in from the edges of the screen
+  canvasTexture(scene, 'hud_frost', 1024, 640, (ctx) => {
+    const rng = new Rng(31);
+    ctx.save();
+    ctx.scale(1, 640 / 1024);
+    ctx.fillStyle = radial(ctx, 512, 512, 724, [[0, 'rgba(170,220,255,0)'], [0.52, 'rgba(170,220,255,0)'], [0.78, 'rgba(176,222,255,0.28)'], [1, 'rgba(222,243,255,0.85)']]);
+    ctx.fillRect(0, 0, 1024, 1024);
+    ctx.restore();
+    ctx.lineCap = 'round';
+    // Feathers of ice: a thin curved stem with barbs swept toward its tip, getting shorter along it.
+    const feather = (x: number, y: number, angle: number, len: number, bend: number, depth: number) => {
+      let a = angle;
+      const steps = Math.max(4, Math.round(len / 7));
+      for (let i = 0; i < steps; i++) {
+        const t = i / steps;
+        const x2 = x + (Math.cos(a) * len) / steps;
+        const y2 = y + (Math.sin(a) * len) / steps;
+        strokePoly(ctx, [[x, y], [x2, y2]], `rgba(240,250,255,${((0.5 + depth * 0.12) * (1 - t * 0.8)).toFixed(2)})`, (0.8 + depth * 0.5) * (1 - t * 0.6), false);
+        if (depth > 0) for (const side of [-1, 1]) feather(x2, y2, a + side * 0.85, len * 0.36 * (1 - t) + 3, bend * side, depth - 1);
+        x = x2;
+        y = y2;
+        a += bend / steps;
+      }
+    };
+    for (let i = 0; i < 74; i++) {
+      // Start on the rim and grow roughly inward, longest in the corners.
+      const t = ((i + rng.next()) / 74) * (1024 + 640) * 2;
+      const [x, y] = t < 1024 ? [t, 0] : t < 1664 ? [1024, t - 1024] : t < 2688 ? [t - 1664, 640] : [0, t - 2688];
+      const corner = Math.pow(Math.abs(x / 1024 - 0.5) + Math.abs(y / 640 - 0.5), 2);
+      feather(x, y, Math.atan2(320 - y, 512 - x) + rng.range(-0.55, 0.55), rng.range(26, 62) + corner * 95, rng.range(-0.9, 0.9), 2);
+    }
   });
 
   const icon = (key: string, draw: (ctx: Ctx) => void) =>

@@ -10,11 +10,12 @@ import { DropView, stackLabels } from '../render/DropView';
 import { createFrameWarmer, EnemyView } from '../render/EnemyView';
 import { marginTreeAt, paintGround, VOID_COLOR } from '../render/GroundPainter';
 import { depthAt, worldToScreen } from '../render/iso';
+import { LanternView } from '../render/LanternView';
 import { LightLayer, type Light } from '../render/LightLayer';
 import { buildStructureArt } from '../render/structures';
 import { LIGHT_HEIGHT, setAnchor, TREE_VARIANTS } from '../render/textures';
 import { WitchView } from '../render/WitchView';
-import { SIM_DT, World, type Actor, type Drop, type SimEvent } from '../sim/world';
+import { SIM_DT, World, type Actor, type Drop, type Lantern, type SimEvent } from '../sim/world';
 import { loadMap, type LevelMap } from '../world/mapLoader';
 import type { HudData, HudScene } from './HudScene';
 
@@ -54,6 +55,9 @@ export class OverworldScene extends Phaser.Scene {
   private fx!: CombatFx;
   private hud!: HudScene;
   private enemyViews = new Map<number, EnemyView>();
+  /** Lantern sprites by tile, until their views take them over. */
+  private shrineSprites = new Map<string, Phaser.GameObjects.Image>();
+  private lanternViews: LanternView[] = [];
   private dropViews = new Map<number, DropView>();
   private warmFrames: ((budgetMs: number) => boolean) | null = null;
   private enemyBars!: Phaser.GameObjects.Graphics;
@@ -86,8 +90,14 @@ export class OverworldScene extends Phaser.Scene {
     this.footprints = [];
     this.enemyViews = new Map();
     this.dropViews = new Map();
+    this.shrineSprites = new Map();
     this.map = loadMap(VILLAGE_MAP, TILE_DEFS);
-    this.world = new World(this.map.grid, VILLAGE_MAP.seed, { defs: COMBAT_DEFS, sight: this.map.sight });
+    this.world = new World(this.map.grid, VILLAGE_MAP.seed, {
+      defs: COMBAT_DEFS,
+      sight: this.map.sight,
+      lanterns: this.map.markers.lanterns,
+      outdoors: { campfires: this.map.markers.campfires, houses: this.map.structures.filter((s) => s.kind === 'house') },
+    });
     const [sx, sy] = this.map.markers.spawn;
     this.player = this.world.addPlayer(sx, sy);
     this.world.addPacks(this.map.spawns);
@@ -124,6 +134,9 @@ export class OverworldScene extends Phaser.Scene {
 
     const depthFor = (x: number, y: number) => this.sorter.depthFor(x, y);
     this.fx = new CombatFx(this, this.lighting, depthFor, DEPTH, DEPTH.fog - 2);
+    this.lanternViews = [...this.world.lanterns.values()].map(
+      (l) => new LanternView(this, l, this.shrineSprites.get(`${Math.floor(l.x)},${Math.floor(l.y)}`)!, this.lighting, { ground: DEPTH.groundFx, label: DEPTH.labels + 1 }),
+    );
     this.warmFrames = createFrameWarmer(this, [...new Set(this.map.spawns.map((s) => s.enemy))]);
     this.enemyBars = this.add.graphics().setDepth(DEPTH.bars);
 
@@ -132,6 +145,7 @@ export class OverworldScene extends Phaser.Scene {
       defs: COMBAT_DEFS,
       focus: () => this.controls.target ?? this.controls.hovered,
       hoveredDrop: () => (this.controls.hoveredDrop?.kind === 'item' ? this.controls.hoveredDrop : null),
+      lanterns: this.world.lanterns,
       emit: (cmd) => this.world.enqueue(cmd),
     };
     this.scene.launch('Hud', hudData);
@@ -141,6 +155,7 @@ export class OverworldScene extends Phaser.Scene {
     this.controls = new PlayerInput(this, this.player, {
       pickEnemy: (x, y) => this.pickEnemy(x, y),
       pickDrop: (x, y) => this.pickDrop(x, y),
+      pickLantern: (x, y) => this.lanternViews.find((v) => v.contains(x, y))?.lantern ?? null,
       overHud: (x, y) => this.scene.isActive('Hud') && this.hud.covers(x, y),
       emit: (cmd) => this.world.enqueue(cmd),
       onGroundClick: (x, y) => this.showClickMarker(x, y),
@@ -182,6 +197,7 @@ export class OverworldScene extends Phaser.Scene {
     this.playerLight.y = y;
     this.playerLight.radius = PLAYER_LIGHT * (1 + a.stats.lightRadius / 100);
     this.updateDrops(dt);
+    for (const v of this.lanternViews) v.update(dt, this.controls.hoveredLantern === v.lantern);
     this.updateEnemies(dt, alpha);
     this.fx.updateShards(this.world.projectiles, alpha);
 
@@ -272,13 +288,28 @@ export class OverworldScene extends Phaser.Scene {
           this.enemyViews.delete(e.actorId);
         }
         break;
-      case 'respawn': {
+      case 'respawn':
         this.witch.setDead(false);
-        const c = worldToScreen(this.player.x, this.player.y);
-        this.lastX = this.player.x;
-        this.lastY = this.player.y;
-        this.camX = c.x;
-        this.camY = c.y;
+        this.jumpToPlayer();
+        break;
+      case 'travel':
+        this.jumpToPlayer();
+        this.fx.ignite(this.player.x, this.player.y, 30, 2.5);
+        this.hud.say(this.world.lanterns.get(e.lanternId)!.name, '#ffe2a0');
+        break;
+      case 'lanternLit': {
+        const l: Lantern = this.world.lanterns.get(e.lanternId)!;
+        this.fx.ignite(l.x, l.y, LIGHT_HEIGHT.shrine, 6);
+        this.hud.onLanternLit(l);
+        break;
+      }
+      case 'lanternUse':
+        this.hud.openLanterns(e.lanternId);
+        break;
+      case 'frostbite': {
+        const s = worldToScreen(this.player.x, this.player.y);
+        this.fx.label(s.x, s.y - 100, String(e.amount), '#8fd4ff', 19);
+        this.hud.onFrostbite();
         break;
       }
       case 'noMana':
@@ -323,6 +354,17 @@ export class OverworldScene extends Phaser.Scene {
       bars.fillStyle(0x080b14, 0.85).fillRect(x - 1, y - 1, w + 2, 6);
       bars.fillStyle(a.frozen > 0 ? 0x5fb4f2 : a.chill > 0 ? 0x7d6fd0 : 0xc9343a, 1).fillRect(x, y, (w * a.hp) / a.maxHp, 4);
     }
+  }
+
+  /** Cut straight to the player after she's been moved somewhere else. */
+  private jumpToPlayer(): void {
+    const c = worldToScreen(this.player.x, this.player.y);
+    this.lastX = this.player.x;
+    this.lastY = this.player.y;
+    this.camX = c.x;
+    this.camY = c.y;
+    this.lookX = this.lookY = 0;
+    this.cameras.main.fadeIn(420, 5, 8, 18);
   }
 
   private updateDrops(dt: number): void {
@@ -444,9 +486,12 @@ export class OverworldScene extends Phaser.Scene {
               .setDepth(depth + 0.01);
             break;
           }
-          case 'shrine':
-            this.occluders.add(add('shrine_unlit'), 0.3);
+          case 'shrine': {
+            const img = add('shrine_unlit');
+            this.shrineSprites.set(`${x},${y}`, img);
+            this.occluders.add(img, 0.3);
             break;
+          }
           case 'campfire':
             this.buildCampfire(c.x, c.y, x + 0.5, y + 0.5, depth);
             break;

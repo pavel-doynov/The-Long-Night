@@ -239,6 +239,10 @@ A small piece of Region 1 that feels like Diablo.
 | 2026-12-15 | Armor lets through 60 / (60 + armor) of a hit; changing gear keeps the same share of health and mana | Never reaches immunity; swapping gear can't heal |
 | 2026-12-15 | The warmth-retention affix waits for M1.5 and ornament sockets for M3 | They'd do nothing yet |
 | 2026-12-15 | Performance is checked in Firefox as well as Chrome. Draw to render textures in one batch, round screen sizes to whole px, only restyle text when it changes, switch off scenery outside the view | Firefox ran at 17-60 fps: each light was drawn separately and the light surface was rebuilt every frame on scaled displays |
+| 2026-12-15 | Warmth lasts about 110 s from full. Campfires, lit lanterns and houses (not the church) give heat; the strongest one counts. Below 30%: 18% slower and 25% more damage taken. Empty: 3 damage a second, ignoring armor. Numbers in `warmth.json` | Cold should shape routes, not interrupt fights |
+| 2026-12-15 | Three lanterns in the village instead of one | A waypoint needs somewhere to travel to |
+| 2026-12-15 | Lighting or using a lantern makes it the place you rise after dying. Wiped-out packs don't return within 8 tiles of a lit one | Section 5: "a lit shrine makes the area around it safer" |
+| 2026-12-15 | Heat reaches 4.8 tiles from campfires and 6.5 from lit lanterns (was 3.6 and 5). How fast warmth drains is to be balanced later | User: drains fairly quickly, but not urgent |
 | 2026-12-14 | **Claude does not commit.** The user makes every commit. This replaces "commit at the end of each sub-milestone" in section 9 | Keeps the GitHub contributors list clean |
 
 ## 11. Open questions for the user

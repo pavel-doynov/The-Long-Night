@@ -223,13 +223,13 @@ describe('drops', () => {
     world.actors.delete(e.id);
     const [present] = onGround(world, 'present');
     expect(present).toBeDefined();
-    world.enqueue({ type: 'interact', actorId: p.id, dropId: present.id });
+    world.enqueue({ type: 'interact', actorId: p.id, targetId: present.id });
     const ev = run(world, 6);
     expect(ev.some((x) => x.type === 'unwrapStart')).toBe(true);
     expect(ev.some((x) => x.type === 'unwrapped')).toBe(true);
     expect(world.drops.get(present.id)!.kind).toBe('item');
     expect(p.inventory!.bag).toHaveLength(0);
-    world.enqueue({ type: 'interact', actorId: p.id, dropId: present.id });
+    world.enqueue({ type: 'interact', actorId: p.id, targetId: present.id });
     run(world, 2);
     expect(world.drops.has(present.id)).toBe(false);
     expect(p.inventory!.bag.map((b) => b.item.id)).toEqual([present.item!.id]);
@@ -261,9 +261,9 @@ describe('drops', () => {
     while (addToBag(p.inventory!, make('copperBand')));
     const d = world.dropPresent(11, 10, 2);
     run(world, 0.5);
-    world.enqueue({ type: 'interact', actorId: p.id, dropId: d.id });
+    world.enqueue({ type: 'interact', actorId: p.id, targetId: d.id });
     run(world, 1.5);
-    world.enqueue({ type: 'interact', actorId: p.id, dropId: d.id });
+    world.enqueue({ type: 'interact', actorId: p.id, targetId: d.id });
     const ev = run(world, 1);
     expect(ev.some((x) => x.type === 'bagFull')).toBe(true);
     expect(world.drops.has(d.id)).toBe(true);
@@ -277,7 +277,7 @@ describe('drops', () => {
     expect(p.inventory!.equipment.weapon).toBeUndefined();
     expect(p.stats.weaponMax).toBe(0);
     const [d] = onGround(world, 'item');
-    world.enqueue({ type: 'interact', actorId: p.id, dropId: d.id });
+    world.enqueue({ type: 'interact', actorId: p.id, targetId: d.id });
     run(world, 2);
     expect(p.inventory!.bag[0].item).toBe(staff);
   });

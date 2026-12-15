@@ -98,7 +98,7 @@ describe('Village map', () => {
     expect(p.vel).toBeCloseTo(p.speed, 5);
   });
 
-  it('lets the player reach the crypt, the shrine, every campfire and the far side of the bridge', () => {
+  it('lets the player reach the crypt, every lantern, every campfire and the far side of the bridge', () => {
     const reach = (x: number, y: number) => {
       const path = findPath(map.grid, spawn, { x, y });
       expect(path, `no path to ${x},${y}`).not.toBeNull();
@@ -106,7 +106,7 @@ describe('Village map', () => {
     };
     reach(map.markers.crypt[0], map.markers.crypt[1]);
     // Shrine and campfires are blocked props: reach a tile next to them.
-    reach(map.markers.shrine[0] - 1, map.markers.shrine[1]);
+    for (const l of map.markers.lanterns) reach(l.at[0], l.at[1] + 1);
     for (const [x, y] of map.markers.campfires) reach(x, y - 1);
     reach(40, 30);
   });

@@ -1,4 +1,5 @@
 /** Shapes of the data files that drive combat. Pure types, no logic. */
+import type { WarmthDefs } from './cold';
 import type { LootDefs } from './items';
 
 export type SkillId = 'iceShard' | 'frostNova';
@@ -68,5 +69,6 @@ export interface CombatDefs {
   skills: Record<SkillId, SkillDef>;
   enemies: Record<string, EnemyDef>;
   player: PlayerDef;
+  warmth: WarmthDefs;
   loot: LootDefs;
 }

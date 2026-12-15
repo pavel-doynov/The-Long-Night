@@ -40,9 +40,17 @@ export type MapLayer =
   | { structure: StructureKind; rect: Rect }
   | { decor: DecorKind; rect: Rect; density: number };
 
+/** A lantern shrine: dark until a player lights it, then a waypoint. */
+export interface LanternMark {
+  /** Stable name for saves. */
+  key: string;
+  name: string;
+  at: Cell;
+}
+
 export interface MapMarkers {
   spawn: [number, number];
-  shrine: Cell;
+  lanterns: LanternMark[];
   crypt: Cell;
   campfires: Cell[];
 }
@@ -123,7 +131,7 @@ export function loadMap(data: MapData, defs: Record<string, TileDef>): LevelMap 
   const m = data.markers;
   const markerCells: Cell[] = [
     [Math.floor(m.spawn[0]), Math.floor(m.spawn[1])],
-    m.shrine,
+    ...m.lanterns.map((l) => l.at),
     m.crypt,
     ...m.campfires,
   ];
@@ -170,7 +178,7 @@ export function loadMap(data: MapData, defs: Record<string, TileDef>): LevelMap 
     }
   }
 
-  set(m.shrine[0], m.shrine[1], 'shrine');
+  for (const l of m.lanterns) set(l.at[0], l.at[1], 'shrine');
   set(m.crypt[0], m.crypt[1], 'crypt');
   for (const [x, y] of m.campfires) set(x, y, 'campfire');
 

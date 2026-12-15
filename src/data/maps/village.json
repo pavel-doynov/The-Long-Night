@@ -69,7 +69,11 @@
   ],
   "markers": {
     "spawn": [22.5, 43.5],
-    "shrine": [25, 42],
+    "lanterns": [
+      { "key": "south-road", "name": "South Road", "at": [25, 42] },
+      { "key": "church", "name": "Church Gate", "at": [24, 16] },
+      { "key": "farm", "name": "Farm Crossing", "at": [37, 29] }
+    ],
     "crypt": [22, 13],
     "campfires": [[19, 33], [40, 33]]
   }
