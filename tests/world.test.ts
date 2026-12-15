@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { TILE_DEFS, VILLAGE_MAP } from '../src/data';
+import { COMBAT_DEFS, TILE_DEFS, VILLAGE_MAP } from '../src/data';
 import { Grid } from '../src/systems/grid';
 import { findPath } from '../src/systems/pathfinding';
 import { World } from '../src/sim/world';
@@ -22,7 +22,7 @@ describe('World movement', () => {
       '....#.....',
       '..........',
     ]);
-    const world = new World(grid, 1);
+    const world = new World(grid, 1, { defs: COMBAT_DEFS });
     const p = world.addPlayer(1.5, 2.5);
     world.enqueue({ type: 'moveTo', actorId: p.id, x: 8.5, y: 2.5 });
     for (let i = 0; i < 600 && (i === 0 || p.path.length > 0); i++) {
@@ -36,7 +36,7 @@ describe('World movement', () => {
   it('is deterministic: same commands, same result', () => {
     const run = () => {
       const map = loadMap(VILLAGE_MAP, TILE_DEFS);
-      const world = new World(map.grid, 5);
+      const world = new World(map.grid, 5, { defs: COMBAT_DEFS });
       const p = world.addPlayer(...map.markers.spawn);
       world.enqueue({ type: 'moveTo', actorId: p.id, x: 20.3, y: 28.7 });
       runUntilStopped(world);
@@ -73,7 +73,7 @@ describe('Village map', () => {
   });
 
   it('eases in and out: starts slower than top speed and arrives exactly', () => {
-    const world = new World(map.grid, 1);
+    const world = new World(map.grid, 1, { defs: COMBAT_DEFS });
     const p = world.addPlayer(...map.markers.spawn);
     world.enqueue({ type: 'moveTo', actorId: p.id, x: 22.5, y: 36.5 });
     world.step();
@@ -86,7 +86,7 @@ describe('Village map', () => {
   });
 
   it('sheds speed on a reversal and gets it back quickly', () => {
-    const world = new World(map.grid, 1);
+    const world = new World(map.grid, 1, { defs: COMBAT_DEFS });
     const p = world.addPlayer(22.5, 43.5);
     world.enqueue({ type: 'moveTo', actorId: p.id, x: 22.5, y: 33.5 });
     for (let i = 0; i < 40; i++) world.step();

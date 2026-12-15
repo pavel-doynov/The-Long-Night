@@ -1,0 +1,114 @@
+import type { Vec2 } from '../systems/pathfinding';
+import type { SkillId } from './defs';
+
+export interface CastState {
+  skill: SkillId;
+  /** Aim point in world tiles. */
+  x: number;
+  y: number;
+  time: number;
+  fired: boolean;
+}
+
+/** idle: near home. chase: after the player. windup/recover: around a strike. return: going home. */
+export type AiMode = 'idle' | 'chase' | 'windup' | 'recover' | 'return';
+
+export interface AiState {
+  mode: AiMode;
+  /** Seconds left in the current timed mode, or until the next idle wander. */
+  timer: number;
+  /** Seconds until it may strike again. */
+  attackCooldown: number;
+  /** Seconds until it re-plans its route. */
+  repath: number;
+  homeX: number;
+  homeY: number;
+  /** Packs share a group: anger one and they all come. */
+  group: number;
+}
+
+export interface Actor {
+  id: number;
+  kind: 'player' | 'enemy';
+  /** Key into the enemy data, or 'player'. */
+  type: string;
+  name: string;
+  x: number;
+  y: number;
+  /** Position at the start of the last step, for render interpolation. */
+  prevX: number;
+  prevY: number;
+  radius: number;
+  /** Top speed, tiles per second, before slows. */
+  speed: number;
+  /** Fraction of top speed it wants to use (wandering is slower than chasing). */
+  pace: number;
+  /** Current speed, tiles per second. */
+  vel: number;
+  path: Vec2[];
+  moving: boolean;
+  /** Direction it faces in world space (unit vector). */
+  dirX: number;
+  dirY: number;
+  mass: number;
+  /** Knockback velocity, tiles per second, fading out. */
+  knockX: number;
+  knockY: number;
+
+  hp: number;
+  maxHp: number;
+  mana: number;
+  maxMana: number;
+  dead: boolean;
+  /** Seconds since it died. */
+  deadTime: number;
+  /** Seconds since it last took damage. */
+  sinceHurt: number;
+  /** Seconds it can't be hurt (after respawning). */
+  guard: number;
+
+  /** Chill stacks, and seconds until they wear off. */
+  chill: number;
+  chillTime: number;
+  /** Seconds left frozen solid. */
+  frozen: number;
+
+  cooldowns: Partial<Record<SkillId, number>>;
+  cast: CastState | null;
+  /** Enemy the player has been told to attack, until one shot is fired. */
+  attackTarget: number | null;
+  ai: AiState | null;
+}
+
+type Required = Pick<Actor, 'id' | 'kind' | 'type' | 'name' | 'x' | 'y' | 'radius' | 'speed' | 'hp'>;
+
+export function createActor(init: Required & Partial<Actor>): Actor {
+  return {
+    prevX: init.x,
+    prevY: init.y,
+    pace: 1,
+    vel: 0,
+    path: [],
+    moving: false,
+    dirX: Math.SQRT1_2,
+    dirY: Math.SQRT1_2,
+    mass: 1,
+    knockX: 0,
+    knockY: 0,
+    maxHp: init.hp,
+    mana: 0,
+    maxMana: 0,
+    dead: false,
+    deadTime: 0,
+    sinceHurt: 999,
+    guard: 0,
+    chill: 0,
+    chillTime: 0,
+    frozen: 0,
+    cooldowns: {},
+    cast: null,
+    attackTarget: null,
+    ai: null,
+    ...init,
+  };
+}

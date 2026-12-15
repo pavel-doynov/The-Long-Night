@@ -1,17 +1,20 @@
 import Phaser from 'phaser';
-import { TILE_DEFS, VILLAGE_MAP } from '../data';
-import { PointerMoveInput } from '../input/PointerMoveInput';
+import { COMBAT_DEFS, TILE_DEFS, VILLAGE_MAP } from '../data';
+import { PlayerInput } from '../input/PlayerInput';
 import { Atmosphere } from '../render/Atmosphere';
 import { lerpColor } from '../render/canvas';
+import { CombatFx } from '../render/CombatFx';
 import { DepthSorter, Occluders } from '../render/DepthSorter';
+import { EnemyView } from '../render/EnemyView';
 import { marginTreeAt, paintGround, VOID_COLOR } from '../render/GroundPainter';
 import { depthAt, worldToScreen } from '../render/iso';
 import { LightLayer, type Light } from '../render/LightLayer';
 import { buildStructureArt } from '../render/structures';
 import { LIGHT_HEIGHT, setAnchor, TREE_VARIANTS } from '../render/textures';
 import { WitchView } from '../render/WitchView';
-import { SIM_DT, World, type Actor } from '../sim/world';
+import { SIM_DT, World, type Actor, type SimEvent } from '../sim/world';
 import { loadMap, type LevelMap } from '../world/mapLoader';
+import type { HudData, HudScene } from './HudScene';
 
 /** Don't try to catch up more than this after a stall (tab in background etc.). */
 const MAX_FRAME_TIME = 0.25;
@@ -30,6 +33,8 @@ const DEPTH = {
   lights: 910_000,
   snow: 920_000,
   vignette: 930_000,
+  bars: 940_000,
+  text: 941_000,
   debug: 10_000_000,
 };
 
@@ -38,7 +43,11 @@ export class OverworldScene extends Phaser.Scene {
   private world!: World;
   private player!: Actor;
   private witch!: WitchView;
-  private moveInput!: PointerMoveInput;
+  private controls!: PlayerInput;
+  private fx!: CombatFx;
+  private hud!: HudScene;
+  private enemyViews = new Map<number, EnemyView>();
+  private enemyBars!: Phaser.GameObjects.Graphics;
   private sorter!: DepthSorter;
   private occluders!: Occluders;
   private lighting!: LightLayer;
@@ -63,10 +72,12 @@ export class OverworldScene extends Phaser.Scene {
   create(): void {
     this.accumulator = 0;
     this.footprints = [];
+    this.enemyViews = new Map();
     this.map = loadMap(VILLAGE_MAP, TILE_DEFS);
-    this.world = new World(this.map.grid, VILLAGE_MAP.seed);
+    this.world = new World(this.map.grid, VILLAGE_MAP.seed, { defs: COMBAT_DEFS, sight: this.map.sight });
     const [sx, sy] = this.map.markers.spawn;
     this.player = this.world.addPlayer(sx, sy);
+    this.world.addPacks(this.map.spawns);
     this.lastX = sx;
     this.lastY = sy;
 
@@ -95,13 +106,21 @@ export class OverworldScene extends Phaser.Scene {
     this.lookX = this.lookY = 0;
     this.cameras.main.centerOn(c.x, c.y - 30);
 
-    this.moveInput = new PointerMoveInput(
-      this,
-      this.player.id,
-      () => this.player,
-      (cmd) => this.world.enqueue(cmd),
-      (x, y) => this.showClickMarker(x, y),
-    );
+    const depthFor = (x: number, y: number) => this.sorter.depthFor(x, y);
+    this.fx = new CombatFx(this, this.lighting, depthFor, DEPTH, DEPTH.fog - 2);
+    this.enemyBars = this.add.graphics().setDepth(DEPTH.bars);
+
+    const hudData: HudData = { player: this.player, defs: COMBAT_DEFS, focus: () => this.controls.target ?? this.controls.hovered };
+    this.scene.launch('Hud', hudData);
+    this.hud = this.scene.get('Hud') as HudScene;
+    this.events.once('shutdown', () => this.scene.stop('Hud'));
+
+    this.controls = new PlayerInput(this, this.player, {
+      pickEnemy: (x, y) => this.pickEnemy(x, y),
+      overHud: (x, y) => this.scene.isActive('Hud') && this.hud.covers(x, y),
+      emit: (cmd) => this.world.enqueue(cmd),
+      onGroundClick: (x, y) => this.showClickMarker(x, y),
+    });
 
     if (import.meta.env.DEV) {
       this.debugText = this.add
@@ -115,13 +134,14 @@ export class OverworldScene extends Phaser.Scene {
 
   update(time: number, delta: number): void {
     const dt = Math.min(delta / 1000, MAX_FRAME_TIME);
-    this.moveInput.update(time);
+    this.controls.update(time);
 
     this.accumulator += dt;
     while (this.accumulator >= SIM_DT) {
       this.world.step();
       this.accumulator -= SIM_DT;
     }
+    for (const e of this.world.drainEvents()) this.onSimEvent(e);
     const alpha = this.accumulator / SIM_DT;
 
     const a = this.player;
@@ -132,9 +152,12 @@ export class OverworldScene extends Phaser.Scene {
     this.lastY = y;
     const s = worldToScreen(x, y);
     const depth = this.sorter.depthFor(x, y);
+    this.witch.setGuarded(a.guard > 0);
     this.witch.update(dt, s.x, s.y, depth, a.vel / a.speed, a.dirX, a.dirY, travelled);
     this.playerLight.x = x;
     this.playerLight.y = y;
+    this.updateEnemies(dt, alpha);
+    this.fx.updateShards(this.world.projectiles, alpha);
 
     this.updateCamera(dt, x, y);
     this.occluders.update(new Phaser.Geom.Rectangle(s.x - 12, s.y - 78, 24, 74), depth, dt);
@@ -142,7 +165,7 @@ export class OverworldScene extends Phaser.Scene {
     this.lighting.render(time);
 
     if (this.debugText?.visible) {
-      const p = this.moveInput.pointerWorld(this.input.activePointer);
+      const p = this.controls.pointerWorld(this.input.activePointer);
       this.debugText.setText(
         `fps ${this.game.loop.actualFps.toFixed(0)}  tick ${this.world.tick}  objects ${this.children.length}\n` +
           `player ${a.x.toFixed(2)}, ${a.y.toFixed(2)}  speed ${a.vel.toFixed(2)}\n` +
@@ -166,7 +189,106 @@ export class OverworldScene extends Phaser.Scene {
     const k = 1 - Math.exp(-dt * 5);
     this.camX += (t.x - this.camX) * k;
     this.camY += (t.y - this.camY) * k;
-    this.cameras.main.centerOn(this.camX, this.camY - 30);
+    const shake = this.fx.shakeOffset(dt);
+    this.cameras.main.centerOn(this.camX + shake.x, this.camY - 30 + shake.y);
+  }
+
+  /** Turn what happened in the simulation into things to see. */
+  private onSimEvent(e: SimEvent): void {
+    const view = 'actorId' in e ? this.enemyViews.get(e.actorId) : undefined;
+    switch (e.type) {
+      case 'castStart': {
+        const def = COMBAT_DEFS.skills[e.skill];
+        this.witch.cast(def.kind === 'nova' ? 'raise' : 'thrust', def.windup, def.duration);
+        break;
+      }
+      case 'shardHit':
+        this.fx.shardHit(e.x, e.y);
+        break;
+      case 'nova':
+        this.fx.nova(e.x, e.y, e.range, e.speed);
+        break;
+      case 'hit': {
+        const s = worldToScreen(e.x, e.y);
+        if (e.actorId === this.player.id) {
+          this.fx.number(s.x, s.y - 100, e.amount, true);
+          this.fx.shake(0.25 + e.amount / 60);
+          this.witch.flinch();
+          this.hud.onPlayerHurt(e.amount / this.player.maxHp);
+        } else {
+          view?.onHit();
+          this.fx.number(s.x, s.y - (view ? view.art.middle * 2 + 8 : 50), e.amount, false);
+          this.fx.shake(0.1);
+        }
+        break;
+      }
+      case 'freeze':
+        if (view) this.fx.freeze(view.actor.x, view.actor.y, view.art.middle);
+        break;
+      case 'windup':
+        view?.onWindup(e.seconds);
+        break;
+      case 'strike':
+        view?.onStrike();
+        break;
+      case 'death':
+        if (e.kind === 'player') {
+          this.witch.setDead(true);
+          this.fx.shake(0.6);
+        } else if (view) {
+          this.fx.burst(e.x, e.y, view.art.middle, view.actor.type === 'snowman');
+          view.die();
+          this.enemyViews.delete(e.actorId);
+        }
+        break;
+      case 'respawn': {
+        this.witch.setDead(false);
+        const c = worldToScreen(this.player.x, this.player.y);
+        this.lastX = this.player.x;
+        this.lastY = this.player.y;
+        this.camX = c.x;
+        this.camY = c.y;
+        break;
+      }
+      case 'noMana':
+        this.hud.onNoMana();
+        break;
+      case 'alert':
+        break;
+    }
+  }
+
+  private updateEnemies(dt: number, alpha: number): void {
+    const bars = this.enemyBars.clear();
+    for (const a of this.world.actors.values()) {
+      if (a.kind !== 'enemy') continue;
+      let view = this.enemyViews.get(a.id);
+      if (!view) {
+        view = new EnemyView(this, a);
+        this.enemyViews.set(a.id, view);
+      }
+      view.setHovered(this.controls.hovered === a || this.controls.target === a);
+      view.update(dt, alpha, (x, y) => this.sorter.depthFor(x, y));
+      if (a.hp >= a.maxHp) continue;
+      const w = 34;
+      const x = Math.round(view.x - w / 2);
+      const y = Math.round(view.y - view.art.middle * 2 - 14);
+      bars.fillStyle(0x080b14, 0.85).fillRect(x - 1, y - 1, w + 2, 6);
+      bars.fillStyle(a.frozen > 0 ? 0x5fb4f2 : a.chill > 0 ? 0x7d6fd0 : 0xc9343a, 1).fillRect(x, y, (w * a.hp) / a.maxHp, 4);
+    }
+  }
+
+  private pickEnemy(sx: number, sy: number): Actor | null {
+    let best: Actor | null = null;
+    let bestD = 1;
+    for (const v of this.enemyViews.values()) {
+      const d = v.pickDistance(sx, sy);
+      if (d < bestD) {
+        bestD = d;
+        best = v.actor;
+      }
+    }
+    return best;
   }
 
   private buildStructures(): void {

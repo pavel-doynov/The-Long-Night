@@ -13,21 +13,25 @@ npm run build      # typecheck + production build
 
 ## Controls
 
-- **Left click**: walk there. **Hold left click**: keep walking toward the cursor.
+- **Left click on the ground**: walk there. Hold to keep walking toward the cursor.
+- **Left click on an enemy**: attack it with Ice Shard, walking into range first. Hold to keep attacking.
+- **Shift + left click**: attack toward the cursor without moving.
+- **Right click**: Frost Nova.
 - **F3**: toggle the debug overlay (dev builds only).
 
 ## Layout
 
 ```
 src/
-  sim/        deterministic simulation: World (fixed 60 Hz step, command queue), seeded Rng
+  sim/        deterministic simulation: World (fixed 60 Hz step, command queue), enemy AI,
+              movement, chill and freeze, seeded Rng
   systems/    pure logic: Grid, A* pathfinding, line of sight
   world/      map loading from data
-  data/       JSON: tile definitions, handcrafted maps
+  data/       JSON: tiles, maps, skills, enemies, player stats
   render/     isometric math, canvas-drawn placeholder art, buildings, ground painter,
-              lighting, fog/snow, depth sorting, the witch's animation
+              lighting, fog/snow, depth sorting, the witch, enemies and spell effects
   input/      turns mouse input into sim commands
-  scenes/     Phaser scenes (Boot, Overworld)
+  scenes/     Phaser scenes (Boot, Overworld, Hud)
 tests/        Vitest unit tests for the pure modules
 ```
 

@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { BootScene } from './scenes/BootScene';
+import { HudScene } from './scenes/HudScene';
 import { OverworldScene } from './scenes/OverworldScene';
 
 const game = new Phaser.Game({
@@ -14,7 +15,7 @@ const game = new Phaser.Game({
   // Right click is a skill (Frost Nova), so keep the browser menu out of the way.
   disableContextMenu: true,
   render: { antialias: true },
-  scene: [BootScene, OverworldScene],
+  scene: [BootScene, OverworldScene, HudScene],
 });
 
 // Phaser polls for size changes and can miss one (seen when the window shrinks), leaving the

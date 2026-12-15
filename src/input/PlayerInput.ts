@@ -1,0 +1,127 @@
+import Phaser from 'phaser';
+import { screenToWorld } from '../render/iso';
+import type { Actor } from '../sim/actor';
+import type { Command } from '../sim/world';
+
+/** How often a held mouse button repeats its order, in ms. */
+const HOLD_REISSUE_MS = 90;
+/** Ignore the held cursor when it's this close to the player (tiles), so she doesn't jitter in place. */
+const DEAD_ZONE = 0.35;
+
+export interface InputHooks {
+  /** Enemy under a point on the ground layer (screen px with the camera's scroll added). */
+  pickEnemy(sx: number, sy: number): Actor | null;
+  /** True over parts of the HUD, where clicks must not reach the world. */
+  overHud(x: number, y: number): boolean;
+  emit(cmd: Command): void;
+  onGroundClick(x: number, y: number): void;
+}
+
+/**
+ * Diablo-style controls.
+ * Left on the ground walks there, left on an enemy attacks it; holding keeps going.
+ * Shift + left attacks on the spot. Right casts Frost Nova.
+ * It never touches the simulation directly; it only emits commands.
+ */
+export class PlayerInput {
+  /** Enemy under the cursor, if any. */
+  hovered: Actor | null = null;
+  /** Enemy being attacked with the button held. */
+  target: Actor | null = null;
+  private mode: 'none' | 'move' | 'attack' | 'cast' = 'none';
+  private novaHeld = false;
+  private lastIssue = 0;
+
+  constructor(
+    private readonly scene: Phaser.Scene,
+    private readonly player: Actor,
+    private readonly hooks: InputHooks,
+  ) {
+    const { input } = scene;
+    input.on('pointerdown', this.onDown, this);
+    input.on('pointerup', (p: Phaser.Input.Pointer) => {
+      if (p.leftButtonReleased()) this.release();
+      if (p.rightButtonReleased()) this.novaHeld = false;
+    });
+    input.on('gameout', () => {
+      this.release();
+      this.novaHeld = false;
+    });
+  }
+
+  update(time: number): void {
+    const p = this.scene.input.activePointer;
+    const over = this.hooks.overHud(p.x, p.y);
+    const g = this.ground(p);
+    this.hovered = over || this.player.dead ? null : this.hooks.pickEnemy(g.x, g.y);
+    this.scene.input.manager.canvas.style.cursor = this.hovered ? 'crosshair' : 'default';
+
+    if (this.mode !== 'none' && !p.leftButtonDown()) this.release();
+    if (this.novaHeld && !p.rightButtonDown()) this.novaHeld = false;
+    if (time - this.lastIssue < HOLD_REISSUE_MS) return;
+    if (this.novaHeld && !this.player.cooldowns.frostNova) this.nova(p);
+    if (this.mode !== 'none') this.issue(p, false);
+  }
+
+  /** The world position under the pointer, taking the camera's current scroll into account. */
+  pointerWorld(p: Phaser.Input.Pointer): { x: number; y: number } {
+    const g = this.ground(p);
+    return screenToWorld(g.x, g.y);
+  }
+
+  private ground(p: Phaser.Input.Pointer): Phaser.Math.Vector2 {
+    return this.scene.cameras.main.getWorldPoint(p.x, p.y);
+  }
+
+  private onDown(p: Phaser.Input.Pointer): void {
+    if (this.player.dead) {
+      this.hooks.emit({ type: 'respawn', actorId: this.player.id });
+      return;
+    }
+    if (this.hooks.overHud(p.x, p.y)) return;
+    if (p.button === 2) {
+      this.novaHeld = true;
+      this.nova(p);
+      return;
+    }
+    if (p.button !== 0) return;
+    const g = this.ground(p);
+    const enemy = this.hooks.pickEnemy(g.x, g.y);
+    const shift = (p.event as MouseEvent).shiftKey;
+    this.mode = shift ? 'cast' : enemy ? 'attack' : 'move';
+    this.target = enemy;
+    const w = this.issue(p, true);
+    if (this.mode === 'move' && w) this.hooks.onGroundClick(w.x, w.y);
+  }
+
+  private release(): void {
+    this.mode = 'none';
+    this.target = null;
+  }
+
+  private nova(p: Phaser.Input.Pointer): void {
+    this.lastIssue = this.scene.time.now;
+    const w = this.pointerWorld(p);
+    this.hooks.emit({ type: 'cast', actorId: this.player.id, skill: 'frostNova', x: w.x, y: w.y });
+  }
+
+  private issue(p: Phaser.Input.Pointer, first: boolean): { x: number; y: number } | null {
+    this.lastIssue = this.scene.time.now;
+    const { player, hooks } = this;
+    const w = this.pointerWorld(p);
+    if (this.mode === 'attack') {
+      // When the target falls, carry on with whatever enemy is under the cursor.
+      if (!this.target || this.target.dead) this.target = this.hovered;
+      if (this.target) hooks.emit({ type: 'attack', actorId: player.id, targetId: this.target.id });
+      return null;
+    }
+    if (this.mode === 'cast') {
+      const aim = this.hovered ?? w;
+      hooks.emit({ type: 'cast', actorId: player.id, skill: 'iceShard', x: aim.x, y: aim.y });
+      return null;
+    }
+    if (!first && Math.hypot(w.x - player.x, w.y - player.y) < DEAD_ZONE) return null;
+    hooks.emit({ type: 'moveTo', actorId: player.id, x: w.x, y: w.y });
+    return w;
+  }
+}

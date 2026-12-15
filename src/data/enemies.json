@@ -1,0 +1,22 @@
+{
+  "snowman": {
+    "name": "Feral Snowman",
+    "hp": 60,
+    "speed": 1.9,
+    "radius": 0.42,
+    "mass": 3,
+    "aggroRange": 6,
+    "loseRange": 11,
+    "attack": { "damage": [10, 15], "range": 1.15, "windup": 0.6, "recover": 0.45, "cooldown": 1.7 }
+  },
+  "wolf": {
+    "name": "Frost Wolf",
+    "hp": 17,
+    "speed": 3.9,
+    "radius": 0.34,
+    "mass": 1,
+    "aggroRange": 7.5,
+    "loseRange": 13,
+    "attack": { "damage": [3, 6], "range": 1.05, "windup": 0.26, "recover": 0.22, "cooldown": 1.25 }
+  }
+}

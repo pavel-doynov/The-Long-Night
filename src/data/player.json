@@ -1,0 +1,13 @@
+{
+  "name": "Frost Witch",
+  "hp": 100,
+  "mana": 60,
+  "manaRegen": 4,
+  "hpRegen": 0.8,
+  "hpRegenResting": 5,
+  "restingAfter": 5,
+  "speed": 4.2,
+  "radius": 0.3,
+  "respawnDelay": 1.5,
+  "respawnGuard": 2.5
+}

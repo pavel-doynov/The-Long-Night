@@ -32,6 +32,10 @@ export interface WitchPose {
   /** Whole-body lean, radians, positive to the right. */
   lean: number;
   hatTilt: number;
+  /** Staff thrust toward the target, 0..1. */
+  thrust: number;
+  /** Staff lifted high, 0..1. */
+  raise: number;
 }
 
 /** Project a body-relative point. Returns screen x, screen y and depth (positive = nearer the viewer). */
@@ -72,10 +76,11 @@ export function drawWitch(ctx: Ctx, p: WitchPose): { x: number; y: number } {
   ctx.translate(0, -bob);
   ctx.rotate(p.lean);
 
-  const hand = project(p.bodyYaw, 9.5, 7, 32);
-  const staffTilt = Math.sin(p.phase) * 0.09 * p.walk + Math.sin(p.time * 1.1) * 0.015;
+  const handAt: P3 = [9.5 - p.thrust * 5, 7 + p.thrust * 6, 32 + p.thrust * 5 + p.raise * 13];
+  const hand = project(p.bodyYaw, ...handAt);
+  const staffTilt = Math.sin(p.phase) * 0.09 * p.walk + Math.sin(p.time * 1.1) * 0.015 + Math.cos(p.bodyYaw) * p.thrust * 0.6;
   const leftSwing = -Math.sin(p.phase) * 5.5 * p.walk;
-  const rightArm = () => drawArm(ctx, p.bodyYaw, [7, 0, 42], [10.5, 2, 35], [9.5, 7, 32]);
+  const rightArm = () => drawArm(ctx, p.bodyYaw, [7, 0, 42], [10.5, 2 + p.thrust * 3, 35 + p.raise * 8], handAt);
   const leftArm = () => drawArm(ctx, p.bodyYaw, [-7, 0, 42], [-10, leftSwing * 0.4, 34], [-9, 1.5 + leftSwing, 27]);
   const leftNear = project(p.bodyYaw, -9, leftSwing * 0.5, 34)[2] > 0;
   const rightNear = hand[2] > 0;

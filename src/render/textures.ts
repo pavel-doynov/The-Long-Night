@@ -45,6 +45,7 @@ export function generateTextures(scene: Phaser.Scene): void {
   drawTrees(scene, rng);
   drawNature(scene, rng);
   drawVillageProps(scene);
+  drawCombat(scene, rng);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -611,4 +612,93 @@ function drawVillageProps(scene: Phaser.Scene): void {
     ellipse(ctx, 40, 30, 16, 6, radial(ctx, 40, 30, 16, [[0, 'rgba(255,80,30,0.75)'], [1, 'rgba(120,20,10,0)']]));
     strokePoly(ctx, [[2, 22], [40, 2], [78, 22]], '#e6edf6', 2.5, false);
   });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Spells and combat
+
+function drawCombat(scene: Phaser.Scene, rng: Rng): void {
+  // Ice Shard, pointing right
+  canvasTexture(scene, 'shard', 44, 16, (ctx) => {
+    fillPoly(ctx, [[43, 8], [28, 2.5], [8, 5], [0, 8], [8, 11], [28, 13.5]], '#1767c0');
+    fillPoly(ctx, [[42, 8], [28, 3.5], [9, 6], [3, 8], [9, 10], [28, 12.5]], linear(ctx, 0, 3, 0, 13, [[0, '#e9fcff'], [0.5, '#7fd6ff'], [1, '#2c8fe6']]));
+    fillPoly(ctx, [[40, 8], [28, 5], [10, 7.4], [28, 8.4]], '#ffffff');
+  });
+
+  canvasTexture(scene, 'chip', 10, 10, (ctx) => {
+    fillPoly(ctx, [[5, 0], [9, 5], [5, 10], [1.5, 4.5]], '#8fdcff');
+    fillPoly(ctx, [[5, 1], [7, 5], [5, 8], [3.5, 4.5]], '#f2fdff');
+  });
+
+  canvasTexture(scene, 'snow_chunk', 12, 12, (ctx) => ellipse(ctx, 6, 6, 5, 4.4, radial(ctx, 7.5, 4, 7, [[0, '#ffffff'], [1, '#9fb2cf']])));
+
+  // Frost Nova: a wavefront, and the frost it leaves on the ground
+  canvasTexture(scene, 'nova_wave', 320, 160, (ctx) => {
+    ctx.scale(1, 0.5);
+    ctx.fillStyle = radial(ctx, 160, 160, 158, [
+      [0, 'rgba(120,205,255,0)'],
+      [0.6, 'rgba(120,205,255,0.1)'],
+      [0.86, 'rgba(150,222,255,0.55)'],
+      [0.95, 'rgba(240,252,255,1)'],
+      [1, 'rgba(160,225,255,0)'],
+    ]);
+    ctx.fillRect(0, 0, 320, 320);
+  });
+
+  canvasTexture(scene, 'frost_decal', 320, 160, (ctx) => {
+    ctx.scale(1, 0.5);
+    ctx.fillStyle = radial(ctx, 160, 160, 156, [[0, 'rgba(190,232,255,0.5)'], [0.75, 'rgba(150,212,255,0.4)'], [1, 'rgba(150,212,255,0)']]);
+    ctx.fillRect(0, 0, 320, 320);
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 26; i++) {
+      const a = (i / 26) * Math.PI * 2 + rng.range(-0.08, 0.08);
+      const len = rng.range(80, 146);
+      const at = (d: number, off = 0): Pt => [160 + Math.cos(a) * d - Math.sin(a) * off, 160 + Math.sin(a) * d + Math.cos(a) * off];
+      ctx.strokeStyle = `rgba(240,251,255,${rng.range(0.35, 0.75).toFixed(2)})`;
+      ctx.lineWidth = rng.range(1, 2.4);
+      strokeLine(ctx, at(rng.range(12, 40)), at(len));
+      ctx.lineWidth = 1;
+      for (let d = 46; d < len - 6; d += rng.range(13, 22)) {
+        strokeLine(ctx, at(d), at(d + 10, 8));
+        strokeLine(ctx, at(d), at(d + 10, -8));
+      }
+    }
+  });
+
+  canvasTexture(scene, 'ice_spike', 22, 44, (ctx) => {
+    fillPoly(ctx, [[11, 1], [18, 30], [15, 42], [6, 42], [3, 31]], '#2f86d6');
+    fillPoly(ctx, [[11, 1], [18, 30], [15, 42], [11, 42]], linear(ctx, 0, 0, 0, 42, [[0, '#ffffff'], [1, '#8bd2fb']]));
+    fillPoly(ctx, [[11, 1], [11, 42], [6, 42], [3, 31]], linear(ctx, 0, 0, 0, 42, [[0, '#d8f5ff'], [1, '#4aa3e6']]));
+  });
+
+  // The block of ice around a frozen enemy
+  canvasTexture(scene, 'ice_block', 80, 76, (ctx) => {
+    const outer: Pt[] = [[12, 66], [6, 40], [16, 16], [34, 4], [52, 8], [68, 24], [74, 46], [66, 66], [40, 74]];
+    fillPoly(ctx, outer, linear(ctx, 0, 0, 80, 76, [[0, 'rgba(225,248,255,0.62)'], [0.5, 'rgba(130,205,250,0.4)'], [1, 'rgba(60,140,220,0.6)']]));
+    strokePoly(ctx, outer, 'rgba(235,251,255,0.9)', 1.6);
+    for (const l of [[[34, 4], [30, 34], [40, 74]], [[30, 34], [6, 40]], [[30, 34], [56, 38], [74, 46]], [[56, 38], [52, 8]]] as Pt[][]) {
+      strokePoly(ctx, l, 'rgba(240,252,255,0.6)', 1, false);
+    }
+    fillPoly(ctx, [[18, 20], [32, 8], [28, 30], [14, 36]], 'rgba(255,255,255,0.4)');
+  });
+
+  // What's left of a snowman
+  canvasTexture(scene, 'snow_pile', 76, 36, (ctx) => {
+    groundShadow(ctx, 38, 28, 36, 7, 0.4);
+    for (const [x, y, r] of [[18, 24, 11], [56, 25, 12], [38, 20, 16], [29, 26, 9], [47, 27, 9]] as const) {
+      ellipse(ctx, x, y, r, r * 0.62, radial(ctx, x + r * 0.3, y - r * 0.4, r * 1.2, [[0, '#ffffff'], [0.6, '#cfdced'], [1, '#8fa3c4']]));
+    }
+    strokePoly(ctx, [[24, 12], [31, 22], [28, 26]], '#4a3323', 2, false);
+    strokePoly(ctx, [[58, 13], [51, 23]], '#4a3323', 2, false);
+    for (const [x, y] of [[36, 20], [42, 25], [49, 19]]) ellipse(ctx, x, y, 1.8, 1.5, '#17171e');
+    strokePoly(ctx, [[37, 30], [45, 32]], '#c8662a', 3, false);
+    strokePoly(ctx, [[14, 23], [22, 28], [31, 29]], '#9b2230', 3.4, false);
+  });
+}
+
+function strokeLine(ctx: Ctx, a: Pt, b: Pt): void {
+  ctx.beginPath();
+  ctx.moveTo(a[0], a[1]);
+  ctx.lineTo(b[0], b[1]);
+  ctx.stroke();
 }

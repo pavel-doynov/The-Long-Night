@@ -227,6 +227,11 @@ A small piece of Region 1 that feels like Diablo.
 | 2026-12-14 | Movement has acceleration and arrival easing in the sim (deterministic); walk animation is render-only | Less stiff without breaking determinism |
 | 2026-12-15 | The witch is drawn every frame from any angle (`src/render/witchArt.ts`) instead of a mirrored flat sprite. Real sprites would need 8 or more directions | Mirroring looked like a paper cut-out flipping over |
 | 2026-12-15 | Falling snow hangs in the world, not on the screen; lights blend toward their colour instead of adding | Snow slid with the camera; added light bleached the ground white |
+| 2026-12-15 | Combat rules live in `src/sim/` (world, ai, movement, status) and all numbers in `src/data/` (skills, enemies, player) | Testable, easy to tune, shared by co-op later |
+| 2026-12-15 | Left click on an enemy walks into range and throws one Ice Shard; holding repeats. Shift attacks on the spot | Standard for the genre |
+| 2026-12-15 | Chill stacks slow enemies; 6 stacks freeze them for 1.6 s (shard = 1, nova = 3). Built in M1.2 because the nova needs it; Shatter in M1.7 builds on it | Section 3 |
+| 2026-12-15 | Wiped-out packs return after 75 s once the player is far away | Keeps the village worth fighting in and lets loot be tested |
+| 2026-12-15 | Health and mana orbs and the skill bar (part of M1.4) were built with M1.2. Warmth bar and gold counter come with their systems | Combat can't be judged without them |
 | 2026-12-14 | **Claude does not commit.** The user makes every commit. This replaces "commit at the end of each sub-milestone" in section 9 | Keeps the GitHub contributors list clean |
 
 ## 11. Open questions for the user

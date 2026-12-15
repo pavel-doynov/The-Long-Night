@@ -50,6 +50,11 @@ export class LightLayer {
     return light;
   }
 
+  remove(light: Light): void {
+    const i = this.lights.indexOf(light);
+    if (i >= 0) this.lights.splice(i, 1);
+  }
+
   render(time: number): void {
     // Recreate rather than rt.resize(): in Phaser 3.90 that updates the reported size but not
     // the GPU buffer, which leaves part of the screen unlit. Sizes are rounded up to even.

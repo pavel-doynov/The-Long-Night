@@ -1,0 +1,396 @@
+import Phaser from 'phaser';
+import { canvasTexture, ellipse, fillPoly, linear, radial, strokePoly, type Ctx } from '../render/canvas';
+import type { Actor } from '../sim/actor';
+import type { CombatDefs, SkillId } from '../sim/defs';
+
+export interface HudData {
+  player: Actor;
+  defs: CombatDefs;
+  /** The enemy to show at the top of the screen. */
+  focus: () => Actor | null;
+}
+
+const ORB = 112;
+const LIQUID = 92;
+const SLOT = 60;
+const GAP = 10;
+/** Space under the skill bar, so it reads as a panel rather than the edge of the window. */
+const BAR_MARGIN = 12;
+/** Room inside the panel: at the sides, above the icons, and below them for the labels. */
+const PAD_X = 14;
+const PAD_TOP = 12;
+const PAD_BOTTOM = 28;
+const FONT = 'Georgia, serif';
+
+interface Slot {
+  skill: SkillId | null;
+  label: string;
+}
+
+const SLOTS: Slot[] = [
+  { skill: 'iceShard', label: 'Left click' },
+  { skill: 'frostNova', label: 'Right click' },
+  { skill: null, label: '1' },
+  { skill: null, label: '2' },
+];
+
+interface Orb {
+  root: Phaser.GameObjects.Container;
+  liquid: Phaser.GameObjects.Image;
+  surface: Phaser.GameObjects.Image;
+  text: Phaser.GameObjects.Text;
+  shown: number;
+}
+
+/** Health and mana orbs, the skill bar, the targeted enemy, and the death screen. */
+export class HudScene extends Phaser.Scene {
+  private info!: HudData;
+  private health!: Orb;
+  private mana!: Orb;
+  private bar!: Phaser.GameObjects.Container;
+  private icons: (Phaser.GameObjects.Image | null)[] = [];
+  private cooldowns!: Phaser.GameObjects.Graphics;
+  private cooldownTexts: Phaser.GameObjects.Text[] = [];
+  private tooltip!: Phaser.GameObjects.Container;
+  private tooltipText!: Phaser.GameObjects.Text;
+  private tooltipBack!: Phaser.GameObjects.Rectangle;
+  private targetBox!: Phaser.GameObjects.Container;
+  private targetName!: Phaser.GameObjects.Text;
+  private targetFill!: Phaser.GameObjects.Rectangle;
+  private hurt!: Phaser.GameObjects.Image;
+  private hurtFlash = 0;
+  private manaFlash = 0;
+  private death!: Phaser.GameObjects.Container;
+  private deathShade!: Phaser.GameObjects.Rectangle;
+  private deathHint!: Phaser.GameObjects.Text;
+  private help!: Phaser.GameObjects.Text;
+  private panel = new Phaser.Geom.Rectangle();
+
+  constructor() {
+    super('Hud');
+  }
+
+  create(data: HudData): void {
+    this.info = data;
+    this.hurtFlash = this.manaFlash = 0;
+    makeTextures(this);
+
+    this.hurt = this.add.image(0, 0, 'hud_hurt').setOrigin(0).setAlpha(0);
+    this.health = this.makeOrb('hud_health');
+    this.mana = this.makeOrb('hud_mana');
+    this.makeBar();
+    this.tooltipBack = this.add.rectangle(0, 0, 10, 10, 0x0b0f1c, 0.95).setStrokeStyle(1.5, 0xc9a45c).setOrigin(0.5, 1);
+    this.tooltipText = this.add
+      .text(0, -10, '', { fontFamily: FONT, fontSize: '14px', color: '#e6edf8', align: 'center', lineSpacing: 3, wordWrap: { width: 320 } })
+      .setOrigin(0.5, 1);
+    this.tooltip = this.add.container(0, 0, [this.tooltipBack, this.tooltipText]).setVisible(false).setDepth(10);
+
+    this.targetName = this.add.text(0, 0, '', { fontFamily: FONT, fontSize: '17px', color: '#f1e9dc', stroke: '#0a0d18', strokeThickness: 4 }).setOrigin(0.5);
+    this.targetFill = this.add.rectangle(-118, 20, 236, 9, 0xb3262e).setOrigin(0, 0.5);
+    this.targetBox = this.add
+      .container(0, 34, [this.add.rectangle(0, 20, 242, 15, 0x0b0e18, 0.85).setStrokeStyle(1, 0x6b5a3e), this.targetFill, this.targetName])
+      .setVisible(false);
+
+    this.deathShade = this.add.rectangle(0, 0, 10, 10, 0x05070f, 0.62).setOrigin(0);
+    const title = this.add
+      .text(0, -24, 'The night takes you', { fontFamily: FONT, fontSize: '42px', color: '#d8534e', stroke: '#12050a', strokeThickness: 7 })
+      .setOrigin(0.5);
+    this.deathHint = this.add.text(0, 30, 'Click to rise at the last lantern', { fontFamily: FONT, fontSize: '19px', color: '#e9ddc4', stroke: '#0a0d18', strokeThickness: 4 }).setOrigin(0.5);
+    this.deathShade.setAlpha(0);
+    this.death = this.add.container(0, 0, [title, this.deathHint]).setAlpha(0);
+
+    this.help = this.add
+      .text(0, 0, 'Left click: walk, or attack an enemy   ·   Right click: Frost Nova   ·   Shift + left click: attack on the spot', {
+        fontFamily: FONT,
+        fontSize: '14px',
+        color: '#d5deee',
+        stroke: '#0a0f1e',
+        strokeThickness: 3,
+        align: 'center',
+      })
+      .setOrigin(0.5, 1);
+    this.tweens.add({ targets: this.help, alpha: 0, delay: 14000, duration: 2000 });
+
+    this.layout();
+    this.scale.on('resize', this.layout, this);
+    this.events.once('shutdown', () => this.scale.off('resize', this.layout, this));
+  }
+
+  /** True over the orbs and skill bar, so clicks there don't send her walking. */
+  covers(x: number, y: number): boolean {
+    const inOrb = (o: Orb) => Phaser.Math.Distance.Between(x, y, o.root.x, o.root.y) < (ORB / 2) * o.root.scale;
+    return this.panel.contains(x, y) || inOrb(this.health) || inOrb(this.mana);
+  }
+
+  onPlayerHurt(share: number): void {
+    this.hurtFlash = Math.min(1, this.hurtFlash + 0.3 + share * 3);
+  }
+
+  onNoMana(): void {
+    this.manaFlash = 1;
+  }
+
+  update(time: number, delta: number): void {
+    const dt = delta / 1000;
+    const p = this.info.player;
+    this.updateOrb(this.health, p.hp, p.maxHp, dt, time);
+    this.updateOrb(this.mana, p.mana, p.maxMana, dt, time + 900);
+
+    this.manaFlash = Math.max(0, this.manaFlash - dt * 2.4);
+    this.mana.text.setColor(this.manaFlash > 0 ? '#ff9a8a' : '#e6f0ff');
+    this.mana.root.setRotation(Math.sin(time / 18) * this.manaFlash * 0.05);
+
+    this.updateCooldowns();
+    this.updateTooltip();
+
+    // Red edges when hurt, and a slow pulse when close to death.
+    this.hurtFlash = Math.max(0, this.hurtFlash - dt * 1.8);
+    const low = p.dead ? 0 : Phaser.Math.Clamp((0.35 - p.hp / p.maxHp) / 0.35, 0, 1);
+    this.hurt.setAlpha(Math.min(1, this.hurtFlash * 0.8 + low * (0.35 + 0.2 * Math.sin(time / 260))));
+
+    const t = p.dead ? null : this.info.focus();
+    this.targetBox.setVisible(!!t);
+    if (t) {
+      this.targetName.setText(t.name);
+      this.targetFill.setScale(t.hp / t.maxHp, 1);
+      this.targetFill.setFillStyle(t.frozen > 0 ? 0x4f9ee0 : 0xb3262e);
+    }
+
+    const fade = (o: { alpha: number }, want: number, rate: number) => (o.alpha += (want - o.alpha) * (1 - Math.exp(-dt * rate)));
+    fade(this.death, p.dead && p.deadTime > 0.5 ? 1 : 0, p.dead ? 3 : 12);
+    fade(this.deathShade, p.dead ? 1 : 0, p.dead ? 2 : 12);
+    this.deathHint.setVisible(p.deadTime >= this.info.defs.player.respawnDelay);
+  }
+
+  private layout(): void {
+    const { width: w, height: h } = this.scale;
+    const s = Phaser.Math.Clamp(Math.min(w / 620, h / 560), 0.6, 1.1);
+    const y = h - (ORB / 2 + 10) * s;
+    const barWidth = SLOTS.length * (SLOT + GAP) - GAP + PAD_X * 2;
+    const barHeight = SLOT + PAD_TOP + PAD_BOTTOM;
+    const half = barWidth / 2 + ORB / 2 + 4;
+    this.health.root.setPosition(w / 2 - half * s, y).setScale(s);
+    this.mana.root.setPosition(w / 2 + half * s, y).setScale(s);
+    this.bar.setPosition(w / 2, h - (BAR_MARGIN + PAD_BOTTOM + SLOT / 2) * s).setScale(s);
+    this.panel.setTo(w / 2 - (barWidth / 2) * s, h - (BAR_MARGIN + barHeight) * s, barWidth * s, barHeight * s);
+    this.hurt.setDisplaySize(w, h);
+    this.targetBox.setX(w / 2);
+    this.deathShade.setSize(w, h);
+    this.death.setPosition(w / 2, h * 0.42).setScale(Math.min(1, w / 520));
+    this.help.setPosition(w / 2, h - (ORB + 26) * s).setWordWrapWidth(w - 40);
+  }
+
+  // -- Orbs -------------------------------------------------------------------------------------
+
+  private makeOrb(key: string): Orb {
+    const back = this.add.image(0, 0, 'hud_orb_back');
+    const liquid = this.add.image(0, 0, key);
+    const surface = this.add.image(0, 0, `${key}_top`);
+    const glass = this.add.image(0, 0, 'hud_orb_glass');
+    const text = this.add.text(0, 2, '', { fontFamily: FONT, fontSize: '17px', color: '#ffe9e4', stroke: '#0a0d18', strokeThickness: 4 }).setOrigin(0.5);
+    const root = this.add.container(0, 0, [back, liquid, surface, glass, text]);
+    return { root, liquid, surface, text, shown: 1 };
+  }
+
+  private updateOrb(o: Orb, value: number, max: number, dt: number, time: number): void {
+    o.shown += (value / max - o.shown) * (1 - Math.exp(-dt * 9));
+    const f = Phaser.Math.Clamp(o.shown, 0, 1);
+    const top = LIQUID * (1 - f);
+    o.liquid.setCrop(0, top, LIQUID, LIQUID - top);
+    // The liquid's surface is as wide as the glass is at that height, and sloshes a little.
+    const y = top - LIQUID / 2;
+    const chord = Math.sqrt(Math.max(0, (LIQUID / 2) ** 2 - y * y)) * 2;
+    o.surface
+      .setVisible(f > 0.02 && f < 0.985)
+      .setPosition(0, y)
+      .setScale((chord - 2) / LIQUID, 1)
+      .setRotation(Math.sin(time / 620) * 0.025);
+    o.text.setText(String(Math.ceil(value)));
+  }
+
+  // -- Skill bar --------------------------------------------------------------------------------
+
+  private makeBar(): void {
+    this.icons = [];
+    this.cooldownTexts = [];
+    this.bar = this.add.container(0, 0);
+    const width = SLOTS.length * (SLOT + GAP) - GAP;
+    const panelY = (PAD_BOTTOM - PAD_TOP) / 2;
+    this.bar.add([
+      this.add.rectangle(0, panelY, width + PAD_X * 2, SLOT + PAD_TOP + PAD_BOTTOM, 0x1a2238, 0.94).setStrokeStyle(3, 0xb8924e),
+      this.add.rectangle(0, panelY, width + PAD_X * 2 - 8, SLOT + PAD_TOP + PAD_BOTTOM - 8).setStrokeStyle(1, 0x6b5632),
+    ]);
+    const over: Phaser.GameObjects.GameObject[] = [];
+    SLOTS.forEach((s, i) => {
+      const x = -width / 2 + SLOT / 2 + i * (SLOT + GAP);
+      const icon = this.add.image(x, 0, s.skill ? `hud_${s.skill}` : 'hud_empty').setDisplaySize(SLOT, SLOT);
+      this.bar.add(icon);
+      this.icons.push(s.skill ? icon : null);
+      this.bar.add(this.add.rectangle(x, 0, SLOT, SLOT).setStrokeStyle(2, s.skill ? 0xe0b868 : 0x55597a));
+      over.push(
+        this.add
+          .text(x, SLOT / 2 + 12, s.label, { fontFamily: FONT, fontSize: '13px', color: s.skill ? '#f6e6bd' : '#8b8fae' })
+          .setOrigin(0.5),
+      );
+      const text = this.add.text(x, 0, '', { fontFamily: FONT, fontSize: '20px', color: '#ffffff', stroke: '#0a0d18', strokeThickness: 5 }).setOrigin(0.5);
+      this.cooldownTexts.push(text);
+      over.push(text);
+    });
+    this.cooldowns = this.add.graphics();
+    this.bar.add(this.cooldowns);
+    this.bar.add(over);
+  }
+
+  /** Name, cost and description of the skill under the cursor. */
+  private updateTooltip(): void {
+    const { x, y } = this.input.activePointer;
+    const s = this.bar.scale;
+    const i = this.info.player.dead
+      ? -1
+      : SLOTS.findIndex((_, n) => {
+          const cx = this.bar.x + (n - (SLOTS.length - 1) / 2) * (SLOT + GAP) * s;
+          return Math.abs(x - cx) < (SLOT / 2) * s && Math.abs(y - this.bar.y) < (SLOT / 2) * s;
+        });
+    this.tooltip.setVisible(i >= 0);
+    if (i < 0) return;
+    const slot = SLOTS[i];
+    let text = `Key ${slot.label}\nEmpty. You'll learn a skill for this slot later.`;
+    if (slot.skill) {
+      const d = this.info.defs.skills[slot.skill];
+      const cost = [d.mana ? `${d.mana} mana` : 'No cost', d.cooldown ? `${d.cooldown} s cooldown` : ''].filter(Boolean).join('  ·  ');
+      text = `${d.name}  (${slot.label})\n${d.description}\n${d.damage[0]}–${d.damage[1]} damage  ·  ${cost}`;
+    }
+    this.tooltipText.setText(text);
+    const w = this.tooltipText.width + 24;
+    this.tooltipBack.setSize(w, this.tooltipText.height + 20).setOrigin(0.5, 1);
+    const slotX = this.bar.x + (i - (SLOTS.length - 1) / 2) * (SLOT + GAP) * s;
+    this.tooltip.setPosition(Phaser.Math.Clamp(slotX, w / 2 + 6, this.scale.width - w / 2 - 6), this.panel.y - 8);
+  }
+
+  private updateCooldowns(): void {
+    const p = this.info.player;
+    const g = this.cooldowns.clear();
+    SLOTS.forEach((s, i) => {
+      const icon = this.icons[i];
+      if (!s.skill || !icon) return;
+      const def = this.info.defs.skills[s.skill];
+      const left = p.cooldowns[s.skill] ?? 0;
+      icon.setTint(p.mana < def.mana ? 0x5a6ea8 : 0xffffff);
+      if (left > 0) {
+        // A shade that shrinks clockwise as the skill becomes ready.
+        const f = left / def.cooldown;
+        g.fillStyle(0x05070f, 0.72);
+        g.fillPoints(clockShade(icon.x, 0, SLOT / 2, f), true);
+      }
+      this.cooldownTexts[i].setText(left > 0 ? (left >= 1 ? String(Math.ceil(left)) : left.toFixed(1)) : '');
+    });
+  }
+}
+
+/** The part of a square still covered when a clock hand has `f` of its turn left. */
+function clockShade(cx: number, cy: number, half: number, f: number): Phaser.Math.Vector2[] {
+  const edge = (a: number) => {
+    const x = Math.sin(a);
+    const y = -Math.cos(a);
+    const k = half / Math.max(Math.abs(x), Math.abs(y));
+    return new Phaser.Math.Vector2(cx + x * k, cy + y * k);
+  };
+  const start = (1 - Math.min(1, f)) * Math.PI * 2;
+  const pts = [new Phaser.Math.Vector2(cx, cy), edge(start)];
+  for (let corner = Math.PI / 4; corner < Math.PI * 2; corner += Math.PI / 2) if (corner > start) pts.push(edge(corner));
+  pts.push(edge(Math.PI * 2 - 1e-4));
+  return pts;
+}
+
+function makeTextures(scene: Phaser.Scene): void {
+  const c = ORB / 2;
+  canvasTexture(scene, 'hud_orb_back', ORB, ORB, (ctx) => {
+    ellipse(ctx, c, c, c - 1, c - 1, linear(ctx, 0, 0, 0, ORB, [[0, '#a68a5a'], [0.5, '#57452c'], [1, '#2b2116']]));
+    ellipse(ctx, c, c, c - 4, c - 4, '#1a1410');
+    ellipse(ctx, c, c, LIQUID / 2 + 1, LIQUID / 2 + 1, radial(ctx, c, c, LIQUID / 2, [[0, '#1b2130'], [1, '#070911']]));
+    // Notches in the frame
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      ellipse(ctx, c + Math.cos(a) * (c - 4), c + Math.sin(a) * (c - 4), 1.7, 1.7, '#d9bd84');
+    }
+  });
+
+  const liquids: [string, string, string, string, string][] = [
+    ['hud_health', '#ff6a5c', '#b51d28', '#4c0712', '#ff9d8c'],
+    ['hud_mana', '#6fc0ff', '#1c5fc4', '#08204f', '#b4e2ff'],
+  ];
+  const r = LIQUID / 2;
+  for (const [key, light, mid, dark, top] of liquids) {
+    canvasTexture(scene, key, LIQUID, LIQUID, (ctx) => {
+      ellipse(ctx, r, r, r, r, radial(ctx, r, r * 0.75, r * 1.25, [[0, light], [0.45, mid], [1, dark]]));
+    });
+    canvasTexture(scene, `${key}_top`, LIQUID, 10, (ctx) => {
+      ellipse(ctx, r, 5, r, 4.4, top);
+      ellipse(ctx, r, 5.6, r * 0.92, 3.2, mid);
+    });
+  }
+
+  canvasTexture(scene, 'hud_orb_glass', ORB, ORB, (ctx) => {
+    ellipse(ctx, c, c, r, r, radial(ctx, c, c, r, [[0, 'rgba(255,255,255,0)'], [0.8, 'rgba(0,0,0,0)'], [1, 'rgba(0,0,0,0.5)']]));
+    ellipse(ctx, c - 10, c - 24, 20, 11, linear(ctx, 0, c - 36, 0, c - 12, [[0, 'rgba(255,255,255,0.5)'], [1, 'rgba(255,255,255,0)']]));
+  });
+
+  canvasTexture(scene, 'hud_hurt', 512, 512, (ctx) => {
+    ctx.fillStyle = radial(ctx, 256, 256, 362, [[0, 'rgba(170,10,20,0)'], [0.55, 'rgba(170,10,20,0)'], [0.82, 'rgba(160,10,20,0.5)'], [1, 'rgba(120,0,14,0.9)']]);
+    ctx.fillRect(0, 0, 512, 512);
+  });
+
+  const icon = (key: string, draw: (ctx: Ctx) => void) =>
+    canvasTexture(scene, key, 96, 96, (ctx) => {
+      ctx.fillStyle = radial(ctx, 48, 40, 70, [[0, '#3b629f'], [1, '#14224a']]);
+      ctx.fillRect(0, 0, 96, 96);
+      draw(ctx);
+    });
+
+  icon('hud_iceShard', (ctx) => {
+    ctx.save();
+    ctx.translate(48, 48);
+    ctx.rotate(-Math.PI / 4);
+    ctx.strokeStyle = 'rgba(120,200,255,0.5)';
+    ctx.lineWidth = 3;
+    for (const y of [-12, 0, 12]) {
+      ctx.beginPath();
+      ctx.moveTo(-44, y);
+      ctx.lineTo(-18 - Math.abs(y), y);
+      ctx.stroke();
+    }
+    fillPoly(ctx, [[42, 0], [14, -14], [-22, -8], [-34, 0], [-22, 8], [14, 14]], '#1767c0');
+    fillPoly(ctx, [[40, 0], [14, -11], [-20, -6], [-30, 0], [-20, 6], [14, 11]], linear(ctx, 0, -12, 0, 12, [[0, '#f2fdff'], [0.5, '#86d8ff'], [1, '#2c8fe6']]));
+    fillPoly(ctx, [[38, 0], [14, -7], [-18, -2], [14, 1]], '#ffffff');
+    ctx.restore();
+  });
+
+  icon('hud_frostNova', (ctx) => {
+    ctx.fillStyle = radial(ctx, 48, 48, 44, [[0, 'rgba(160,225,255,0.7)'], [0.6, 'rgba(90,170,240,0.2)'], [0.86, 'rgba(190,236,255,0.8)'], [1, 'rgba(90,170,240,0)']]);
+    ctx.fillRect(0, 0, 96, 96);
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 6; i++) {
+      ctx.save();
+      ctx.translate(48, 48);
+      ctx.rotate((i * Math.PI) / 3);
+      strokePoly(ctx, [[0, 0], [0, -34]], '#eefbff', 4, false);
+      strokePoly(ctx, [[-8, -28], [0, -19], [8, -28]], '#eefbff', 3, false);
+      strokePoly(ctx, [[-6, -16], [0, -9], [6, -16]], '#bfe8ff', 2.5, false);
+      ctx.restore();
+    }
+  });
+
+  canvasTexture(scene, 'hud_empty', 96, 96, (ctx) => {
+    ctx.fillStyle = radial(ctx, 48, 40, 70, [[0, '#262c44'], [1, '#141829']]);
+    ctx.fillRect(0, 0, 96, 96);
+    // A padlock: nothing here yet
+    ctx.strokeStyle = '#5d6488';
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.arc(48, 42, 12, Math.PI, 0);
+    ctx.stroke();
+    ctx.fillStyle = '#5d6488';
+    ctx.fillRect(30, 42, 36, 28);
+    ellipse(ctx, 48, 55, 4, 5, '#1a1f33');
+  });
+}

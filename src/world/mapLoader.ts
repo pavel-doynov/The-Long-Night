@@ -1,4 +1,5 @@
 import { Grid } from '../systems/grid';
+import type { SpawnGroup } from '../sim/defs';
 import { Rng } from '../sim/rng';
 
 export type PropKind =
@@ -17,6 +18,8 @@ export type PropKind =
 
 export interface TileDef {
   walkable: boolean;
+  /** Blocks walking but not sight or projectiles (ice, crates, graves). */
+  low?: boolean;
   /** Ground colour painted under the tile (props stand on it). */
   color: string;
   pattern?: 'furrows' | 'ice';
@@ -53,6 +56,7 @@ export interface MapData {
   fill: string;
   layers: MapLayer[];
   markers: MapMarkers;
+  spawns?: SpawnGroup[];
 }
 
 /** A multi-tile building. Its footprint is blocked; it's drawn as one sprite. */
@@ -84,7 +88,10 @@ export interface LevelMap {
   /** Stable per-cell random byte, used for visual variety (tree shape, rotation...). */
   variant: Uint8Array;
   grid: Grid;
+  /** Like `grid`, but only things tall enough to stop sight and projectiles. */
+  sight: Grid;
   markers: MapMarkers;
+  spawns: SpawnGroup[];
   structures: Structure[];
   decor: Decor[];
 }
@@ -171,10 +178,15 @@ export function loadMap(data: MapData, defs: Record<string, TileDef>): LevelMap 
   for (let i = 0; i < variant.length; i++) variant[i] = rng.int(0, 255);
 
   const grid = new Grid(w, h);
-  eachCell([0, 0, w, h], (x, y) => grid.setBlocked(x, y, !defs[get(x, y)].walkable));
+  const sight = new Grid(w, h);
+  eachCell([0, 0, w, h], (x, y) => {
+    const def = defs[get(x, y)];
+    grid.setBlocked(x, y, !def.walkable);
+    sight.setBlocked(x, y, !def.walkable && !def.low);
+  });
 
   // Decor scattered before later layers may now sit under a building or prop: drop those.
   const kept = decor.filter((d) => get(Math.floor(d.x), Math.floor(d.y)) === data.fill);
 
-  return { id: data.id, name: data.name, width: w, height: h, tiles, variant, grid, markers: m, structures, decor: kept };
+  return { id: data.id, name: data.name, width: w, height: h, tiles, variant, grid, sight, markers: m, spawns: data.spawns ?? [], structures, decor: kept };
 }
