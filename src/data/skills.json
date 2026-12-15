@@ -11,7 +11,7 @@
     "knockback": 2.2,
     "kind": "projectile",
     "speed": 14,
-    "range": 9,
+    "range": 10.5,
     "radius": 0.16
   },
   "frostNova": {

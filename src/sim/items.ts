@@ -43,6 +43,10 @@ export interface DropTable {
   presentChance: number;
   coinChance: number;
   coins: Range;
+  /** How many presents drop at once, and the least the first one, and the others, can be. */
+  presents?: number;
+  atLeast?: Rarity;
+  othersAtLeast?: Rarity;
 }
 
 export interface LootDefs {

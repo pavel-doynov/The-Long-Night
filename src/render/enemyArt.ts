@@ -1,4 +1,5 @@
 import type { Ctx } from './canvas';
+import { CRYPT_ENEMY_ART } from './cryptEnemyArt';
 import { disc, Figure, spike } from './figure';
 
 /** What an enemy is doing in a frame. `t` runs 0..1 through the action. */
@@ -21,6 +22,10 @@ export interface EnemyArt {
   /** Height of the body's middle above the ground, for hits and picking. */
   middle: number;
   shadow: number;
+  /** Canvas px per px shown. Big creatures use less, to save graphics memory. */
+  res?: number;
+  /** Light it gives off, if it burns. */
+  light?: { color: number; radius: number; intensity: number };
   draw(ctx: Ctx, yaw: number, anim: EnemyAnim, t: number): void;
 }
 
@@ -223,6 +228,7 @@ function drawSnowman(ctx: Ctx, yaw: number, anim: EnemyAnim, t: number): void {
 }
 
 export const ENEMY_ART: Record<string, EnemyArt> = {
+  ...CRYPT_ENEMY_ART,
   wolf: {
     width: 98,
     height: 84,

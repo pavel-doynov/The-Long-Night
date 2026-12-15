@@ -1,4 +1,6 @@
 /** Shapes of the data files that drive combat. Pure types, no logic. */
+import type { EliteMod } from './actor';
+import type { BishopDefs } from './bishop';
 import type { WarmthDefs } from './cold';
 import type { LootDefs } from './items';
 
@@ -38,7 +40,47 @@ export interface EnemyDef {
   aggroRange: number;
   /** Gives up the chase beyond this distance. */
   loseRange: number;
-  attack: { damage: [min: number, max: number]; range: number; windup: number; recover: number; cooldown: number };
+  /** Ignores freezing, and thinks for itself. */
+  boss?: boolean;
+  attack: {
+    damage: [min: number, max: number];
+    range: number;
+    windup: number;
+    recover: number;
+    cooldown: number;
+    /** Ranged attackers back away when the player is closer than this. */
+    keepAway?: number;
+    projectile?: ShotDef;
+  };
+  /** Goes off a moment after it dies. */
+  deathBlast?: BlastDef;
+}
+
+/** Something an enemy sends flying. */
+export interface ShotDef {
+  kind: 'note' | 'coal' | 'wave';
+  speed: number;
+  radius: number;
+  range: number;
+}
+
+export interface BlastDef {
+  delay: number;
+  radius: number;
+  damage: [min: number, max: number];
+}
+
+/** Pack leaders: tougher, named, and with a trick or two. */
+export interface EliteDefs {
+  hp: number;
+  power: number;
+  secondModChance: number;
+  names: string[];
+  mods: Record<EliteMod, { label: string; color: string }>;
+  /** Haste of the frenzied. */
+  frenzy: number;
+  aura: { radius: number };
+  burningBlast: BlastDef;
 }
 
 export interface PlayerDef {
@@ -59,8 +101,9 @@ export interface PlayerDef {
 
 /** A pack of enemies placed on the map. */
 export interface SpawnGroup {
-  enemy: string;
-  count: [min: number, max: number];
+  enemies: [type: string, min: number, max: number][];
+  /** Its first member is certain to be an elite. */
+  elite?: boolean;
   at: [x: number, y: number];
   radius: number;
 }
@@ -71,4 +114,6 @@ export interface CombatDefs {
   player: PlayerDef;
   warmth: WarmthDefs;
   loot: LootDefs;
+  elites: EliteDefs;
+  bishop: BishopDefs;
 }

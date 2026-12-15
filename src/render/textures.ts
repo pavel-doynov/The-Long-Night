@@ -625,6 +625,25 @@ function drawCombat(scene: Phaser.Scene, rng: Rng): void {
     fillPoly(ctx, [[40, 8], [28, 5], [10, 7.4], [28, 8.4]], '#ffffff');
   });
 
+  // A caroler's note: arcs of sound, travelling right
+  canvasTexture(scene, 'note', 48, 48, (ctx) => {
+    ctx.lineCap = 'round';
+    for (const [r, w, a] of [[9, 4.5, 1], [15, 3.5, 0.75], [21, 2.5, 0.45]]) {
+      ctx.strokeStyle = `rgba(170,245,255,${a})`;
+      ctx.lineWidth = w;
+      ctx.beginPath();
+      ctx.arc(16, 24, r, -0.95, 0.95);
+      ctx.stroke();
+    }
+    ellipse(ctx, 15, 24, 4, 4, '#f2feff');
+  });
+
+  canvasTexture(scene, 'coal_shot', 32, 32, (ctx) => {
+    ellipse(ctx, 16, 16, 15, 15, radial(ctx, 16, 16, 15, [[0, 'rgba(255,190,80,0.95)'], [0.6, 'rgba(255,100,25,0.6)'], [1, 'rgba(255,70,10,0)']]));
+    fillPoly(ctx, [[8, 13], [13, 7], [21, 8], [25, 15], [22, 23], [13, 25], [7, 19]], '#2b2024');
+    for (const l of [[[11, 11], [16, 16], [13, 22]], [[16, 16], [22, 14]]] as Pt[][]) strokePoly(ctx, l, '#ffd27a', 1.8, false);
+  });
+
   canvasTexture(scene, 'chip', 10, 10, (ctx) => {
     fillPoly(ctx, [[5, 0], [9, 5], [5, 10], [1.5, 4.5]], '#8fdcff');
     fillPoly(ctx, [[5, 1], [7, 5], [5, 8], [3.5, 4.5]], '#f2fdff');

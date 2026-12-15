@@ -243,6 +243,21 @@ A small piece of Region 1 that feels like Diablo.
 | 2026-12-15 | Three lanterns in the village instead of one | A waypoint needs somewhere to travel to |
 | 2026-12-15 | Lighting or using a lantern makes it the place you rise after dying. Wiped-out packs don't return within 8 tiles of a lit one | Section 5: "a lit shrine makes the area around it safer" |
 | 2026-12-15 | Heat reaches 4.8 tiles from campfires and 6.5 from lit lanterns (was 3.6 and 5). How fast warmth drains is to be balanced later | User: drains fairly quickly, but not urgent |
+| 2026-12-15 | A `Session` holds one playthrough: the player, and a `World` per level that stays as you left it. Levels are made on the first visit, all from one seed. `?seed=123` in the address replays a game | Bugs can be reproduced; saving (M1.7) has one thing to write |
+| 2026-12-15 | Village and crypt scenes share `PlayScene`; each only builds its own scenery | One place for controls, combat, loot and HUD |
+| 2026-12-15 | Crypt floors: rooms joined by the shortest network of corridors plus two loops; anything that can't be fully walked is thrown away and redone. First room is always safe | Tested on 450 random floors |
+| 2026-12-15 | Crypt walls in front of the player are cut low instead of fading | Nothing hides the fight, and corridors stay readable |
+| 2026-12-15 | Elites: Frenzied, Burning, Frostbound (from section 6); one guaranteed per crypt floor, rare outdoors. They always drop two presents | Worth hunting |
+| 2026-12-15 | Bosses can't be frozen, only slowed 15%. The Bishop: coal volleys, imps, a staff slam; below half health he's faster and sends fire along marked lines | Freeze would trivialise him |
+| 2026-12-15 | Crypt packs don't come back. It's warm underground. A lantern waits on the last floor | Progress sticks, and a death to the boss isn't a long walk |
+| 2026-12-15 | Spells other than the basic attack are never swallowed: they cut in as soon as the shard is thrown, or wait up to 0.45 s | Right clicks during attacks were always lost |
+| 2026-12-15 | Clicks within 30 px of an enemy that is fighting you count as on it (8 px if it hasn't noticed you). Ice Shard range 9 → 10.5 | Near misses made the player walk into melee |
+| 2026-12-15 | The village is calm in the middle, with a few small packs at its edges | It's meant to be a safe place; revisit when the map grows |
+| 2026-12-15 | Minimap in the corner, large see-through map on M. The crypt fills in by line of sight; the village is known from the start | Asked for by the user |
+| 2026-12-15 | To check in M1.7: the player feels quite powerful by the end of the crypt, and warmth drains quickly | Playtest notes |
+| 2026-12-15 | Frost Nova is cast on the move and doesn't interrupt walking or attacking; Ice Shard still takes a stand | The user uses it to get away from swarms |
+| 2026-12-15 | What looks low is low: shots and sight pass over cut-down crypt walls, water, lamps and lanterns, for enemies too. The Bishop's floor fire doesn't climb walls | Half walls looked passable but blocked shots |
+| 2026-12-15 | Attacking something out of reach walks to the nearest spot with a clear shot, not toward the enemy. Clicking water or a building goes to the near side | She used to cross the bridge to reach enemies on the other bank |
 | 2026-12-14 | **Claude does not commit.** The user makes every commit. This replaces "commit at the end of each sub-milestone" in section 9 | Keeps the GitHub contributors list clean |
 
 ## 11. Open questions for the user

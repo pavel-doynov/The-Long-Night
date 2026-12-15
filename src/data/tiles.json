@@ -11,9 +11,9 @@
   "tomb": { "walkable": false, "low": true, "color": "#e2e9f4", "prop": "tomb" },
   "well": { "walkable": false, "low": true, "color": "#aaa19d", "prop": "well" },
   "stall": { "walkable": false, "color": "#aaa19d", "prop": "stall" },
-  "lamp": { "walkable": false, "color": "#aaa19d", "prop": "lamp" },
+  "lamp": { "walkable": false, "low": true, "color": "#aaa19d", "prop": "lamp" },
   "crate": { "walkable": false, "low": true, "color": "#aaa19d", "prop": "crate" },
   "barrel": { "walkable": false, "low": true, "color": "#aaa19d", "prop": "barrel" },
-  "shrine": { "walkable": false, "color": "#aaa19d", "prop": "shrine" },
+  "shrine": { "walkable": false, "low": true, "color": "#aaa19d", "prop": "shrine" },
   "campfire": { "walkable": false, "low": true, "color": "#aaa19d", "prop": "campfire" }
 }

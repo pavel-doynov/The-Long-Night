@@ -1,12 +1,19 @@
 import Phaser from 'phaser';
 import type { Rarity } from '../sim/items';
-import type { Projectile } from '../sim/world';
+import type { Actor } from '../sim/actor';
+import type { BishopDefs } from '../sim/bishop';
+import type { Projectile, ProjectileKind } from '../sim/world';
 import { TILE_H, TILE_W, worldToScreen } from './iso';
 import { SCRAP_TINTS } from './itemArt';
 import type { Light, LightLayer } from './LightLayer';
 
-/** Height above the ground (px) that shards fly at. */
-const SHARD_HEIGHT = 30;
+/** How each kind of shot looks. Height is above the ground, px. */
+const SHOTS: Record<ProjectileKind, { texture: string; height: number; scale: number; originY: number; turns: boolean; glow: number; light: number; reach: number }> = {
+  shard: { texture: 'shard', height: 30, scale: 1, originY: 0.5, turns: true, glow: 0x4fb2ff, light: 0xbfe6ff, reach: 100 },
+  note: { texture: 'note', height: 40, scale: 0.9, originY: 0.5, turns: true, glow: 0x66e6ff, light: 0xa8f2ff, reach: 95 },
+  coal: { texture: 'coal_shot', height: 34, scale: 0.9, originY: 0.5, turns: false, glow: 0xff7a2a, light: 0xffb070, reach: 130 },
+  wave: { texture: 'flame', height: 2, scale: 1.25, originY: 0.95, turns: false, glow: 0xff6a20, light: 0xffa050, reach: 150 },
+};
 /** A circle one tile in radius on the ground is this wide and tall on screen (half sizes, px). */
 const CIRCLE_X = (TILE_W / 2) * Math.SQRT2;
 const CIRCLE_Y = (TILE_H / 2) * Math.SQRT2;
@@ -16,15 +23,21 @@ interface Depths {
   text: number;
 }
 
-interface ShardView {
+/** Puffs of trail each shot leaves per second. */
+const TRAIL_PER_SECOND = 45;
+
+interface ShotView {
   img: Phaser.GameObjects.Image;
   glow: Phaser.GameObjects.Image;
   light: Light;
+  /** Seconds it has been flying, and puffs of trail left so far. */
+  time: number;
+  puffs: number;
 }
 
 /** Spell effects, hit sparks, floating numbers and screen shake. Reads the sim, never changes it. */
 export class CombatFx {
-  private readonly shards = new Map<number, ShardView>();
+  private readonly shots = new Map<number, ShotView>();
   private readonly chips: Phaser.GameObjects.Particles.ParticleEmitter;
   private readonly sparkle: Phaser.GameObjects.Particles.ParticleEmitter;
   private readonly chunks: Phaser.GameObjects.Particles.ParticleEmitter;
@@ -129,45 +142,167 @@ export class CombatFx {
     this.shake(0.25);
   }
 
-  // -- Ice Shard --------------------------------------------------------------------------------
+  // -- Shots ------------------------------------------------------------------------------------
 
-  updateShards(projectiles: ReadonlyMap<number, Projectile>, alpha: number): void {
+  updateShots(projectiles: ReadonlyMap<number, Projectile>, alpha: number, dt: number): void {
     for (const p of projectiles.values()) {
-      let v = this.shards.get(p.id);
+      let v = this.shots.get(p.id);
       const x = p.prevX + (p.x - p.prevX) * alpha;
       const y = p.prevY + (p.y - p.prevY) * alpha;
       const s = worldToScreen(x, y);
-      const sy = s.y - SHARD_HEIGHT;
+      const look = SHOTS[p.kind];
+      const sy = s.y - look.height;
       if (!v) {
-        const angle = Math.atan2((p.dirX + p.dirY) * TILE_H, (p.dirX - p.dirY) * TILE_W);
+        const angle = look.turns ? Math.atan2((p.dirX + p.dirY) * TILE_H, (p.dirX - p.dirY) * TILE_W) : 0;
+        const size = p.power < 1 ? 0.75 : 1;
         v = {
-          img: this.scene.add.image(s.x, sy, 'shard').setRotation(angle),
-          glow: this.scene.add.image(s.x, sy, 'light').setTint(0x4fb2ff).setBlendMode(Phaser.BlendModes.ADD).setScale(0.42).setAlpha(0.8),
-          light: this.lights.add({ x, y, z: SHARD_HEIGHT, color: 0xbfe6ff, radius: 100, intensity: 0.75 }),
+          img: this.scene.add.image(s.x, sy, look.texture).setRotation(angle).setScale(look.scale * size).setOrigin(0.5, look.originY),
+          glow: this.scene.add.image(s.x, sy, 'light').setTint(look.glow).setBlendMode(Phaser.BlendModes.ADD).setScale(0.42).setAlpha(0.8),
+          light: this.lights.add({ x, y, z: look.height, color: look.light, radius: look.reach, intensity: 0.75 }),
+          time: 0,
+          puffs: 0,
         };
-        this.shards.set(p.id, v);
+        this.shots.set(p.id, v);
       }
       const depth = this.depthFor(x, y) + 0.004;
       v.img.setPosition(s.x, sy).setDepth(depth);
       v.glow.setPosition(s.x, sy).setDepth(depth - 0.001);
       v.light.x = x;
       v.light.y = y;
-      this.sparkle.emitParticleAt(s.x - p.dirX * 4, sy, 1);
+      v.time += dt;
+      if (p.kind === 'note') v.img.setScale(look.scale * (1 + Math.sin(v.time * 22) * 0.12));
+      if (p.kind === 'wave') v.img.setScale(look.scale * (1 + Math.sin(v.time * 48) * 0.1), look.scale * (1 + Math.sin(v.time * 36) * 0.18));
+      // By time, not by frame, or fast screens would be buried in sparks.
+      while (v.puffs < v.time * TRAIL_PER_SECOND) {
+        v.puffs++;
+        if (p.kind === 'shard') this.sparkle.emitParticleAt(s.x - p.dirX * 4, sy, 1);
+        else if (p.kind !== 'note') this.embers.emitParticleAt(s.x, sy, 1);
+        if (p.kind === 'wave' && v.puffs % 5 === 0) this.groundFlame(s.x, s.y, depth - 0.01);
+      }
     }
-    for (const [id, v] of this.shards) {
+    for (const [id, v] of this.shots) {
       if (projectiles.has(id)) continue;
       v.img.destroy();
       v.glow.destroy();
       this.lights.remove(v.light);
-      this.shards.delete(id);
+      this.shots.delete(id);
     }
   }
 
-  shardHit(x: number, y: number): void {
+  /** A little fire left burning where a wave has passed. */
+  private groundFlame(x: number, y: number, depth: number): void {
+    const f = this.scene.add.image(x, y + 3, 'flame').setOrigin(0.5, 0.95).setScale(0.55).setDepth(depth);
+    this.scene.tweens.add({ targets: f, scaleX: 0.2, scaleY: 0.1, alpha: 0, duration: 520, onComplete: () => f.destroy() });
+  }
+
+  impact(kind: ProjectileKind, x: number, y: number): void {
     const s = worldToScreen(x, y);
-    this.chips.explode(9, s.x, s.y - SHARD_HEIGHT + 4);
-    this.sparkle.explode(8, s.x, s.y - SHARD_HEIGHT + 4);
-    this.flash(x, y, SHARD_HEIGHT, 0xcdeeff, 90, 0.8, 160);
+    const look = SHOTS[kind];
+    if (kind === 'shard') {
+      this.chips.explode(9, s.x, s.y - look.height + 4);
+      this.sparkle.explode(8, s.x, s.y - look.height + 4);
+    } else if (kind === 'note') this.sparkle.explode(12, s.x, s.y - look.height);
+    else this.embers.explode(kind === 'coal' ? 12 : 8, s.x, s.y - look.height);
+    this.flash(x, y, look.height, look.light, 90, 0.8, 160);
+  }
+
+  // -- Fire -------------------------------------------------------------------------------------
+
+  /** Warn that something is about to go off: a ring on the floor that fills as time runs out. */
+  fuse(x: number, y: number, radius: number, seconds: number): void {
+    const { scene } = this;
+    const s = worldToScreen(x, y);
+    const sx = (radius * CIRCLE_X * 2) / 320;
+    const sy = (radius * CIRCLE_Y * 2) / 160;
+    const ring = scene.add.image(s.x, s.y, 'nova_wave').setTint(0xff6a2a).setBlendMode(Phaser.BlendModes.ADD).setDepth(this.depths.groundFx).setScale(sx, sy).setAlpha(0.35);
+    const fill = scene.add.image(s.x, s.y, 'nova_wave').setTint(0xffa040).setBlendMode(Phaser.BlendModes.ADD).setDepth(this.depths.groundFx).setScale(sx * 0.1, sy * 0.1).setAlpha(0.8);
+    const ms = seconds * 1000;
+    scene.tweens.add({ targets: fill, scaleX: sx, scaleY: sy, duration: ms, ease: 'Quad.easeIn' });
+    scene.time.delayedCall(ms, () => {
+      ring.destroy();
+      fill.destroy();
+    });
+    const light = this.lights.add({ x, y, z: 10, color: 0xff9a50, radius: 60, intensity: 0.5 });
+    scene.tweens.add({ targets: light, radius: radius * 60, intensity: 1, duration: ms, onComplete: () => this.lights.remove(light) });
+  }
+
+  blast(x: number, y: number, radius: number): void {
+    const { scene } = this;
+    const s = worldToScreen(x, y);
+    const scorch = scene.add.image(s.x, s.y, 'brush_blob').setTint(0x08060a).setDepth(this.depths.groundFx - 0.6).setScale((radius * CIRCLE_X * 2) / 64, (radius * CIRCLE_Y * 2) / 64).setAlpha(0.6);
+    scene.tweens.add({ targets: scorch, alpha: 0, delay: 5000, duration: 4000, onComplete: () => scorch.destroy() });
+    for (const [tint, size, ms] of [[0xff7a2a, 1, 330], [0xffe09a, 0.6, 210]] as const) {
+      const k = (radius * CIRCLE_X * 2 * size) / 256;
+      const ball = scene.add.image(s.x, s.y - 14, 'light').setTint(tint).setBlendMode(Phaser.BlendModes.ADD).setDepth(this.depths.text - 60_000).setScale(k * 0.4);
+      scene.tweens.add({ targets: ball, scale: k * 1.25, alpha: 0, duration: ms, ease: 'Quad.easeOut', onComplete: () => ball.destroy() });
+    }
+    this.embers.explode(Math.round(14 + radius * 8), s.x, s.y - 12);
+    this.flash(x, y, 16, 0xffc080, radius * 130, 1, 380);
+    this.shake(0.22 + radius * 0.09);
+  }
+
+  /** Something claws its way up through the floor. */
+  eruption(x: number, y: number): void {
+    const s = worldToScreen(x, y);
+    this.embers.explode(18, s.x, s.y - 4);
+    this.groundFlame(s.x, s.y, this.depthFor(x, y));
+    this.flash(x, y, 8, 0xff9a50, 130, 0.9, 420);
+  }
+
+  /** The Bishop's staff comes down. */
+  slam(x: number, y: number): void {
+    const s = worldToScreen(x, y);
+    this.embers.explode(20, s.x, s.y - 4);
+    this.flash(x, y, 10, 0xffb070, 170, 1, 260);
+    this.shake(0.45);
+  }
+
+  /** Show what a boss is about to do, while there's still time to get clear. */
+  telegraph(move: string, a: Actor, seconds: number, defs: BishopDefs, isOpen: (x: number, y: number) => boolean): void {
+    const { scene } = this;
+    const s = worldToScreen(a.x, a.y);
+    const ms = seconds * 1000;
+    const glow = this.lights.add({ x: a.x, y: a.y, z: 90, color: 0xffa050, radius: 120, intensity: 0.4 });
+    scene.tweens.add({ targets: glow, radius: 330, intensity: 1, duration: ms, onComplete: () => this.lights.remove(glow) });
+    if (move === 'wave') {
+      // Lines on the floor where the fire will run.
+      const g = scene.add.graphics().setDepth(this.depths.groundFx).setBlendMode(Phaser.BlendModes.ADD);
+      const { count, spread, range, radius } = defs.wave;
+      const middle = Math.atan2(a.dirY, a.dirX);
+      for (let i = 0; i < count; i++) {
+        const angle = middle + (i / (count - 1) - 0.5) * spread;
+        const [dx, dy] = [Math.cos(angle), Math.sin(angle)];
+        const [px, py] = [-dy * radius * 0.7, dx * radius * 0.7];
+        let end = 0.6;
+        while (end < range && isOpen(a.x + dx * end, a.y + dy * end)) end += 0.2;
+        const at = (d: number, side: number) => worldToScreen(a.x + dx * d + px * side, a.y + dy * d + py * side);
+        g.fillStyle(0xff6a2a, 0.34).fillPoints([at(0.6, 1), at(end, 1), at(end, -1), at(0.6, -1)], true);
+      }
+      g.setAlpha(0.2);
+      scene.tweens.add({ targets: g, alpha: 1, duration: ms, ease: 'Quad.easeIn', onComplete: () => g.destroy() });
+    } else if (move === 'bash') {
+      this.ringWarning(a.x + a.dirX * 0.9, a.y + a.dirY * 0.9, 1.6, ms);
+    } else if (move === 'summon') {
+      this.ringWarning(a.x, a.y, 2.4, ms);
+      this.embers.explode(12, s.x, s.y);
+    }
+  }
+
+  private ringWarning(x: number, y: number, radius: number, ms: number): void {
+    const s = worldToScreen(x, y);
+    const ring = this.scene.add.image(s.x, s.y, 'nova_wave').setTint(0xff7a2a).setBlendMode(Phaser.BlendModes.ADD).setDepth(this.depths.groundFx).setScale((radius * CIRCLE_X * 2) / 320, (radius * CIRCLE_Y * 2) / 160).setAlpha(0.15);
+    this.scene.tweens.add({ targets: ring, alpha: 0.75, duration: ms, ease: 'Quad.easeIn', onComplete: () => ring.destroy() });
+  }
+
+  /** The Bishop's end: a string of explosions, then one great burst of light. */
+  collapse(x: number, y: number): void {
+    for (let i = 0; i < 8; i++) {
+      this.scene.time.delayedCall(i * 190, () => this.blast(x + Phaser.Math.FloatBetween(-1.1, 1.1), y + Phaser.Math.FloatBetween(-1.1, 1.1), Phaser.Math.FloatBetween(0.7, 1.4)));
+    }
+    this.scene.time.delayedCall(1700, () => {
+      this.blast(x, y, 3.6);
+      this.ignite(x, y, 30, 8);
+    });
   }
 
   // -- Frost Nova -------------------------------------------------------------------------------
@@ -222,11 +357,13 @@ export class CombatFx {
     this.label(s.x, s.y - height * 2 - 12, 'Frozen', '#9fe2ff', 15);
   }
 
-  burst(x: number, y: number, height: number, snow: boolean): void {
+  burst(x: number, y: number, height: number, type: string): void {
     const s = worldToScreen(x, y);
-    if (snow) this.chunks.explode(26, s.x, s.y - height);
-    this.chips.explode(snow ? 6 : 16, s.x, s.y - height);
-    this.shake(snow ? 0.28 : 0.16);
+    if (type === 'imp' || type === 'bishop') this.embers.explode(type === 'imp' ? 10 : 50, s.x, s.y - height);
+    else if (type === 'caroler') this.sparkle.explode(26, s.x, s.y - height);
+    else if (type === 'snowman') this.chunks.explode(26, s.x, s.y - height);
+    else this.chips.explode(16, s.x, s.y - height);
+    this.shake(type === 'snowman' ? 0.28 : 0.16);
   }
 
   // -- Text, light, shake -----------------------------------------------------------------------

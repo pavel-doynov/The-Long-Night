@@ -194,6 +194,58 @@ export function nearestWalkable(grid: Grid, tx: number, ty: number, maxRadius = 
   return null;
 }
 
+/**
+ * Walk to the closest place from which something at `target` is within `range` and in clear view,
+ * which may well be on this side of a river or wall. Returns null if there is no such place.
+ */
+export function planPathToView(grid: Grid, sight: Grid, from: Vec2, target: Vec2, range: number, radius: number, shotRadius: number): Vec2[] | null {
+  const w = grid.width;
+  const cost = new Float64Array(w * grid.height).fill(Infinity);
+  const closed = new Uint8Array(w * grid.height);
+  const open = new MinHeap();
+  const start = Math.floor(from.y) * w + Math.floor(from.x);
+  cost[start] = 0;
+  open.push(start, 0);
+  while (open.size > 0) {
+    const cur = open.pop();
+    if (closed[cur]) continue;
+    closed[cur] = 1;
+    const cx = cur % w;
+    const cy = (cur - cx) / w;
+    const spot = { x: cx + 0.5, y: cy + 0.5 };
+    if (Math.hypot(spot.x - target.x, spot.y - target.y) <= range && hasLineOfSight(sight, spot, target, shotRadius)) {
+      return planPath(grid, from, spot, radius);
+    }
+    for (const [dx, dy, step] of DIRS) {
+      const nx = cx + dx;
+      const ny = cy + dy;
+      if (!grid.isWalkable(nx, ny)) continue;
+      if (dx !== 0 && dy !== 0 && (!grid.isWalkable(nx, cy) || !grid.isWalkable(cx, ny))) continue;
+      const ni = ny * w + nx;
+      const c = cost[cur] + step;
+      if (closed[ni] || c >= cost[ni]) continue;
+      cost[ni] = c;
+      open.push(ni, c);
+    }
+  }
+  return null;
+}
+
+/**
+ * Where to go when a point that can't be stood on is clicked: up to it on this side, rather than
+ * around to the other. Returns the point itself if it's fine, or too deep inside something to tell.
+ */
+export function nearSide(grid: Grid, from: Vec2, to: Vec2, maxBack = 3.5): Vec2 {
+  if (grid.isWalkablePoint(to.x, to.y)) return to;
+  const d = Math.hypot(from.x - to.x, from.y - to.y);
+  for (let back = 0.1; back < Math.min(d, maxBack); back += 0.1) {
+    const x = to.x + ((from.x - to.x) * back) / d;
+    const y = to.y + ((from.y - to.y) * back) / d;
+    if (grid.isWalkablePoint(x, y)) return { x, y };
+  }
+  return to;
+}
+
 /** Keep a point inside its tile far enough from blocked neighbours that a body of `radius` fits. */
 function clampInTile(grid: Grid, p: Vec2, radius: number): Vec2 {
   const tx = Math.floor(p.x);

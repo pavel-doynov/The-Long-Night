@@ -1,6 +1,12 @@
 import Phaser from 'phaser';
 import type { Actor } from '../sim/actor';
+import type { Level } from '../sim/session';
 import type { Command, Lantern } from '../sim/world';
+
+export interface LanternEntry {
+  level: Level;
+  lantern: Lantern;
+}
 
 const WIDTH = 300;
 const ROW = 44;
@@ -16,12 +22,14 @@ export class LanternMenu {
   private readonly rows: Phaser.GameObjects.Container;
   private readonly marker: Phaser.GameObjects.Rectangle;
   private here: Lantern | null = null;
-  private list: Lantern[] = [];
+  private list: LanternEntry[] = [];
 
   constructor(
     private readonly scene: Phaser.Scene,
     private readonly player: Actor,
-    private readonly lanterns: ReadonlyMap<number, Lantern>,
+    private readonly lanterns: () => LanternEntry[],
+    /** The level the player is in. */
+    private readonly levelKey: string,
     private readonly emit: (cmd: Command) => void,
     depth: number,
   ) {
@@ -39,11 +47,11 @@ export class LanternMenu {
   }
 
   show(lanternId: number): void {
-    this.here = this.lanterns.get(lanternId) ?? null;
+    this.list = this.lanterns();
+    this.here = this.list.find((e) => e.lantern.id === lanternId)?.lantern ?? null;
     if (!this.here) return;
-    this.list = [...this.lanterns.values()];
     this.rows.removeAll(true);
-    this.list.forEach((l, i) => {
+    this.list.forEach(({ lantern: l }, i) => {
       const y = TOP + i * ROW + ROW / 2 - 2;
       const here = l === this.here;
       const note = here ? 'You are here' : l.lit ? 'Travel' : 'Not lit yet';
@@ -83,7 +91,12 @@ export class LanternMenu {
     if (l.x > WIDTH - 34 && l.y < 40) return this.hide();
     const target = this.rowAt(x, y);
     if (!target) return;
-    this.emit({ type: 'travel', actorId: this.player.id, lanternId: target.id });
+    const { level, lantern } = target;
+    this.emit(
+      level.key === this.levelKey
+        ? { type: 'travel', actorId: this.player.id, lanternId: lantern.id }
+        : { type: 'travelAway', actorId: this.player.id, to: { level: level.key, at: 'lantern', lantern: lantern.key } },
+    );
     this.hide();
   }
 
@@ -104,9 +117,9 @@ export class LanternMenu {
   }
 
   /** The lantern on this row, if it can be travelled to. */
-  private rowAt(x: number, y: number): Lantern | null {
+  private rowAt(x: number, y: number): LanternEntry | null {
     if (!this.contains(x, y)) return null;
-    const l = this.list[Math.floor((this.local(x, y).y - TOP) / ROW)];
-    return l?.lit && l !== this.here ? l : null;
+    const e = this.list[Math.floor((this.local(x, y).y - TOP) / ROW)];
+    return e?.lantern.lit && e.lantern !== this.here ? e : null;
   }
 }

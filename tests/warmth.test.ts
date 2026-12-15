@@ -166,7 +166,7 @@ describe('lanterns', () => {
     const returns = (lit: boolean) => {
       const { world, p, b } = outside();
       p.guard = 1e9;
-      world.addPacks([{ enemy: 'snowman', count: [2, 2], at: [42, 8], radius: 1 }]);
+      world.addPacks([{ enemies: [['snowman', 2, 2]], at: [42, 8], radius: 1 }]);
       for (const e of [...world.actors.values()]) if (e.kind === 'enemy') world.damage(e, 9999, { fromX: 0, fromY: 0 });
       b.lit = lit;
       world.place(p, 10, 8);

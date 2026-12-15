@@ -1,0 +1,14 @@
+{
+  "hp": 2.6,
+  "power": 1.25,
+  "secondModChance": 0.35,
+  "names": ["Grimwail", "Hollowtooth", "Old Marrow", "Rattlejaw", "Sexton Crake", "Weeping Nell", "Blackwick", "Cinderlip", "Mother Rime", "Gallow Tom", "Pale Osric", "Nightchoir"],
+  "mods": {
+    "frenzied": { "label": "the Frenzied", "color": "#ff5a4a" },
+    "burning": { "label": "the Burning", "color": "#ff9a30" },
+    "frostbound": { "label": "the Frostbound", "color": "#6fc8ff" }
+  },
+  "frenzy": 1.4,
+  "aura": { "radius": 2.6 },
+  "burningBlast": { "delay": 0.8, "radius": 2.1, "damage": [12, 18] }
+}

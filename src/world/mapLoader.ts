@@ -18,7 +18,7 @@ export type PropKind =
 
 export interface TileDef {
   walkable: boolean;
-  /** Blocks walking but not sight or projectiles (ice, crates, graves). */
+  /** Blocks walking but not sight or projectiles (ice, crates, graves, thin posts). */
   low?: boolean;
   /** Ground colour painted under the tile (props stand on it). */
   color: string;

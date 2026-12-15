@@ -1,0 +1,44 @@
+{
+  "name": "The Church Crypt",
+  "floors": [
+    {
+      "title": "First Floor",
+      "size": 46,
+      "rooms": 8,
+      "gifts": 1,
+      "eliteChance": 0.1,
+      "packs": [
+        { "weight": 5, "enemies": [["ghoul", 3, 4]] },
+        { "weight": 3, "enemies": [["imp", 3, 5]] },
+        { "weight": 3, "enemies": [["caroler", 1, 1], ["ghoul", 2, 2]] }
+      ]
+    },
+    {
+      "title": "Second Floor",
+      "size": 50,
+      "rooms": 10,
+      "gifts": 2,
+      "eliteChance": 0.13,
+      "packs": [
+        { "weight": 4, "enemies": [["ghoul", 3, 5]] },
+        { "weight": 3, "enemies": [["imp", 4, 6]] },
+        { "weight": 4, "enemies": [["caroler", 2, 2], ["ghoul", 2, 3]] },
+        { "weight": 2, "enemies": [["caroler", 2, 3]] }
+      ]
+    },
+    {
+      "title": "The Bishop's Vault",
+      "size": 50,
+      "rooms": 6,
+      "gifts": 1,
+      "eliteChance": 0.16,
+      "lantern": "Crypt Depths",
+      "boss": "bishop",
+      "packs": [
+        { "weight": 3, "enemies": [["ghoul", 4, 5]] },
+        { "weight": 4, "enemies": [["imp", 3, 4], ["ghoul", 2, 3]] },
+        { "weight": 4, "enemies": [["caroler", 2, 2], ["imp", 2, 4]] }
+      ]
+    }
+  ]
+}

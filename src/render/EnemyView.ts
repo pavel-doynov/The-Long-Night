@@ -1,7 +1,9 @@
 import Phaser from 'phaser';
+import { COMBAT_DEFS } from '../data';
 import type { Actor } from '../sim/actor';
 import { ENEMY_ART, type EnemyAnim, type EnemyArt } from './enemyArt';
 import { worldToScreen } from './iso';
+import type { Light, LightLayer } from './LightLayer';
 
 /** Directions drawn around the circle. Every frame is kept in graphics memory, so more isn't free. */
 const YAW_STEPS = 16;
@@ -9,6 +11,8 @@ const YAW_STEPS = 16;
 const RES = 1.5;
 const STRIKE_SECONDS = 0.3;
 const FLASH_SECONDS = 0.08;
+const ELITE_SCALE = 1.22;
+const HOVER_GLOW = 0xff6a4a;
 const CHILL_TINT = 0x9fd0ff;
 const FROZEN_TINT = 0x6fb8ff;
 
@@ -17,10 +21,11 @@ function frameKey(scene: Phaser.Scene, type: string, art: EnemyArt, yaw: number,
   const step = Phaser.Math.Wrap(Math.round((yaw / (Math.PI * 2)) * YAW_STEPS), 0, YAW_STEPS);
   const key = `enemy_${type}_${anim}_${step}_${frame}`;
   if (!scene.textures.exists(key)) {
-    const tex = scene.textures.createCanvas(key, art.width * RES, art.height * RES);
+    const res = art.res ?? RES;
+    const tex = scene.textures.createCanvas(key, art.width * res, art.height * res);
     if (!tex) throw new Error(`Could not create texture ${key}`);
     const ctx = tex.getContext();
-    ctx.setTransform(RES, 0, 0, RES, art.footX * RES, art.footY * RES);
+    ctx.setTransform(res, 0, 0, res, art.footX * res, art.footY * res);
     const n = art.frames[anim];
     // Loops divide the circle evenly; one-off actions run from start to finish.
     const t = anim === 'idle' || anim === 'move' ? frame / n : n > 1 ? frame / (n - 1) : 1;
@@ -62,6 +67,12 @@ export class EnemyView {
   private readonly shadow: Phaser.GameObjects.Image;
   private readonly ice: Phaser.GameObjects.Image;
   private glow?: Phaser.FX.Glow;
+  private glowColor: number | null = null;
+  /** Colour of an elite's outline. */
+  private readonly eliteColor: number | null;
+  private readonly size: number;
+  private readonly aura?: Phaser.GameObjects.Image;
+  private readonly light?: Light;
   private yaw: number;
   private phase = Math.random();
   private idleTime = Math.random() * 10;
@@ -75,12 +86,21 @@ export class EnemyView {
   constructor(
     private readonly scene: Phaser.Scene,
     readonly actor: Actor,
+    private readonly lights: LightLayer,
   ) {
     this.art = ENEMY_ART[actor.type];
     this.yaw = this.targetYaw();
+    const elite = actor.elite.length > 0;
+    this.size = elite ? ELITE_SCALE : 1;
+    this.eliteColor = elite ? Phaser.Display.Color.HexStringToColor(COMBAT_DEFS.elites.mods[actor.elite[0]].color).color : null;
+    if (this.art.light) this.light = lights.add({ x: actor.x, y: actor.y, z: this.art.middle * 0.6, flicker: true, ...this.art.light });
+    if (actor.elite.includes('frostbound')) {
+      const r = COMBAT_DEFS.elites.aura.radius * 45.25;
+      this.aura = scene.add.image(0, 0, 'nova_wave').setTint(0x7fd0ff).setDepth(2).setScale((r * 2) / 320, r / 160);
+    }
     this.lastX = actor.x;
     this.lastY = actor.y;
-    this.shadow = scene.add.image(0, 0, 'shadow').setScale(this.art.shadow);
+    this.shadow = scene.add.image(0, 0, 'shadow').setScale(this.art.shadow * this.size);
     this.sprite = scene.add
       .image(0, 0, frameKey(scene, actor.type, this.art, this.yaw, 'idle', 0))
       .setOrigin(this.art.footX / this.art.width, this.art.footY / this.art.height);
@@ -110,11 +130,16 @@ export class EnemyView {
   }
 
   setHovered(on: boolean): void {
-    if (on && !this.glow) this.glow = this.sprite.preFX?.addGlow(0xff6a4a, 3, 0, false, 0.15, 8);
-    else if (!on && this.glow) {
-      this.sprite.preFX?.remove(this.glow);
-      this.glow = undefined;
-    }
+    const want = on ? HOVER_GLOW : this.eliteColor;
+    if (want === this.glowColor) return;
+    this.glowColor = want;
+    if (this.glow) this.sprite.preFX?.remove(this.glow);
+    this.glow = want === null ? undefined : this.sprite.preFX?.addGlow(want, on ? 3 : 2.2, 0, false, 0.15, 8);
+  }
+
+  /** Height of the top of its head, px. */
+  get top(): number {
+    return (this.art.middle * 2 + 10) * this.size;
   }
 
   update(dt: number, alpha: number, depthFor: (x: number, y: number) => number): void {
@@ -127,6 +152,10 @@ export class EnemyView {
     this.y = p.y;
     const frozen = a.frozen > 0;
     this.flash = Math.max(0, this.flash - dt);
+    if (this.light) {
+      this.light.x = wx;
+      this.light.y = wy;
+    }
 
     if (!frozen) {
       this.yaw += Phaser.Math.Angle.Wrap(this.targetYaw() - this.yaw) * (1 - Math.exp(-art.turnRate * dt));
@@ -161,9 +190,10 @@ export class EnemyView {
 
     this.sprite
       .setTexture(frameKey(this.scene, a.type, art, this.yaw, anim, frame))
-      .setScale(1 / RES)
+      .setScale(this.size / (art.res ?? RES))
       .setPosition(p.x + Math.cos(this.yaw) * reach, p.y + Math.sin(this.yaw) * reach * 0.5 - hop)
       .setDepth(depth);
+    this.aura?.setPosition(p.x, p.y).setAlpha(0.42 + Math.sin(this.idleTime * 2.6) * 0.1);
     this.shadow.setPosition(p.x, p.y).setDepth(depth - 0.003);
     this.ice
       .setVisible(frozen)
@@ -178,22 +208,47 @@ export class EnemyView {
     else this.sprite.clearTint();
   }
 
-  /** How close a screen point is to this enemy's body: 0 at the middle, 1 at the edge. */
-  pickDistance(sx: number, sy: number): number {
-    const rx = this.art.width * 0.3 + 5;
-    const ry = this.art.middle + 8;
-    return Math.hypot((sx - this.x) / rx, (sy - (this.y - this.art.middle)) / ry);
+  /**
+   * How close a screen point is to this enemy's body: 0 at the middle, 1 at the edge.
+   * `reach` widens it by some px, so a click doesn't have to be perfect.
+   */
+  pickDistance(sx: number, sy: number, reach: number): number {
+    const rx = this.art.width * 0.3 * this.size + reach;
+    const ry = (this.art.middle + 3) * this.size + reach;
+    return Math.hypot((sx - this.x) / rx, (sy - (this.y - this.art.middle * this.size)) / ry);
   }
 
   /** Collapse where it stands, then clean up. */
   die(): void {
-    this.setHovered(false);
+    if (this.glow) this.sprite.preFX?.remove(this.glow);
+    this.glow = undefined;
+    this.aura?.destroy();
+    if (this.light) this.lights.remove(this.light);
     this.ice.destroy();
     const { scene, sprite, shadow } = this;
     const gone = () => {
       sprite.destroy();
       shadow.destroy();
     };
+    const { type } = this.actor;
+    if (type === 'bishop') {
+      // He burns out from within, and falls in on himself.
+      sprite.setTint(0x8a6a60);
+      scene.tweens.add({ targets: sprite, scaleY: 0.12, scaleX: sprite.scaleX * 1.25, alpha: 0, duration: 1900, ease: 'Quad.easeIn', onComplete: gone });
+      return;
+    }
+    if (type === 'imp') {
+      // Curls up and glows, about to go off.
+      sprite.setTint(0xffa050);
+      scene.tweens.add({ targets: sprite, scaleX: sprite.scaleX * 1.3, scaleY: sprite.scaleY * 0.7, alpha: 0.2, duration: 500, ease: 'Quad.easeIn', onComplete: gone });
+      return;
+    }
+    if (type === 'caroler') {
+      // The coat drops; what was wearing it goes up like breath.
+      sprite.setTint(0xa8e8f4);
+      scene.tweens.add({ targets: sprite, y: sprite.y - 46, scaleX: sprite.scaleX * 0.5, alpha: 0, duration: 620, ease: 'Quad.easeOut', onComplete: gone });
+      return;
+    }
     sprite.setTint(0xb9d6f2);
     if (this.actor.type === 'snowman') {
       const pile = scene.add.image(this.x, this.y + 2, 'snow_pile').setOrigin(0.5, 0.75).setDepth(sprite.depth - 0.002).setScale(0.5, 0.2).setAlpha(0);
@@ -202,7 +257,7 @@ export class EnemyView {
       scene.tweens.add({ targets: sprite, scaleY: 0.06, scaleX: 0.66, alpha: 0, duration: 280, ease: 'Quad.easeIn', onComplete: gone });
     } else {
       const side = Math.cos(this.yaw) >= 0 ? 1 : -1;
-      scene.tweens.add({ targets: sprite, rotation: side * 0.35, scaleY: 0.26, y: sprite.y + 4, duration: 240, ease: 'Quad.easeOut' });
+      scene.tweens.add({ targets: sprite, rotation: side * 0.35, scaleY: sprite.scaleY * 0.4, y: sprite.y + 4, duration: 240, ease: 'Quad.easeOut' });
       scene.tweens.add({ targets: [sprite, shadow], alpha: 0, delay: 1600, duration: 1400, onComplete: gone });
     }
   }

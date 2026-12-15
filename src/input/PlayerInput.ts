@@ -1,7 +1,7 @@
 import Phaser from 'phaser';
 import { screenToWorld } from '../render/iso';
 import type { Actor } from '../sim/actor';
-import type { Command, Drop, Lantern } from '../sim/world';
+import type { Command, Drop } from '../sim/world';
 
 /** How often a held mouse button repeats its order, in ms. */
 const HOLD_REISSUE_MS = 90;
@@ -13,7 +13,8 @@ export interface InputHooks {
   pickEnemy(sx: number, sy: number): Actor | null;
   /** Present or item on the ground at a point. */
   pickDrop(sx: number, sy: number): Drop | null;
-  pickLantern(sx: number, sy: number): Lantern | null;
+  /** Lantern or stairs at a point. */
+  pickPlace(sx: number, sy: number): { id: number } | null;
   /** True over parts of the HUD, where clicks must not reach the world. */
   overHud(x: number, y: number): boolean;
   emit(cmd: Command): void;
@@ -23,7 +24,7 @@ export interface InputHooks {
 /**
  * Diablo-style controls.
  * Left on the ground walks there, left on an enemy attacks it; holding keeps going.
- * Left on a present, item or lantern walks over and uses it.
+ * Left on a present, item, lantern or stairs walks over and uses it.
  * Shift + left attacks on the spot. Right casts Frost Nova.
  * It never touches the simulation directly; it only emits commands.
  */
@@ -32,8 +33,8 @@ export class PlayerInput {
   hovered: Actor | null = null;
   /** Present or item under the cursor, if no enemy is. */
   hoveredDrop: Drop | null = null;
-  /** Lantern under the cursor, if nothing else is. */
-  hoveredLantern: Lantern | null = null;
+  /** Lantern or stairs under the cursor, if nothing else is. */
+  hoveredPlace: { id: number } | null = null;
   /** Enemy being attacked with the button held. */
   target: Actor | null = null;
   private mode: 'none' | 'move' | 'attack' | 'cast' = 'none';
@@ -63,8 +64,8 @@ export class PlayerInput {
     const g = this.ground(p);
     this.hovered = over || this.player.dead ? null : this.hooks.pickEnemy(g.x, g.y);
     this.hoveredDrop = over || this.player.dead || this.hovered ? null : this.hooks.pickDrop(g.x, g.y);
-    this.hoveredLantern = over || this.player.dead || this.hovered || this.hoveredDrop ? null : this.hooks.pickLantern(g.x, g.y);
-    this.scene.input.manager.canvas.style.cursor = this.hovered ? 'crosshair' : this.hoveredDrop || this.hoveredLantern ? 'pointer' : 'default';
+    this.hoveredPlace = over || this.player.dead || this.hovered || this.hoveredDrop ? null : this.hooks.pickPlace(g.x, g.y);
+    this.scene.input.manager.canvas.style.cursor = this.hovered ? 'crosshair' : this.hoveredDrop || this.hoveredPlace ? 'pointer' : 'default';
 
     if (this.mode !== 'none' && !p.leftButtonDown()) this.release();
     if (this.novaHeld && !p.rightButtonDown()) this.novaHeld = false;
@@ -98,7 +99,7 @@ export class PlayerInput {
     const g = this.ground(p);
     const enemy = this.hooks.pickEnemy(g.x, g.y);
     const shift = (p.event as MouseEvent).shiftKey;
-    const thing = enemy || shift ? null : (this.hooks.pickDrop(g.x, g.y) ?? this.hooks.pickLantern(g.x, g.y));
+    const thing = enemy || shift ? null : (this.hooks.pickDrop(g.x, g.y) ?? this.hooks.pickPlace(g.x, g.y));
     if (thing) {
       // One click is enough; holding the button shouldn't send her walking off again.
       this.hooks.emit({ type: 'interact', actorId: this.player.id, targetId: thing.id });

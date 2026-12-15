@@ -59,13 +59,10 @@
     { "decor": "grass", "rect": [2, 2, 44, 44], "density": 0.09 }
   ],
   "spawns": [
-    { "enemy": "snowman", "count": [1, 1], "at": [25, 30], "radius": 1 },
-    { "enemy": "snowman", "count": [1, 2], "at": [8, 31], "radius": 2 },
-    { "enemy": "wolf", "count": [3, 4], "at": [15, 15], "radius": 2 },
-    { "enemy": "snowman", "count": [2, 2], "at": [28, 15], "radius": 2 },
-    { "enemy": "wolf", "count": [3, 5], "at": [39, 19], "radius": 2 },
-    { "enemy": "snowman", "count": [2, 3], "at": [41, 39], "radius": 2.5 },
-    { "enemy": "wolf", "count": [4, 5], "at": [41, 9], "radius": 2.5 }
+    { "enemies": [["snowman", 1, 1]], "at": [29, 16], "radius": 1 },
+    { "enemies": [["wolf", 2, 3]], "at": [9, 14], "radius": 1.5 },
+    { "enemies": [["snowman", 1, 2]], "at": [42, 39], "radius": 1.5 },
+    { "enemies": [["wolf", 3, 4]], "at": [41, 9], "radius": 2.5 }
   ],
   "markers": {
     "spawn": [22.5, 43.5],

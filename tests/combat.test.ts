@@ -62,7 +62,7 @@ describe('Ice Shard', () => {
     const e = dummy(world, 'snowman', 10, 5);
     world.enqueue({ type: 'cast', actorId: p.id, skill: 'iceShard', x: 10, y: 5 });
     const ev = run(world, 1);
-    expect(of(ev, 'shardHit')).toHaveLength(1);
+    expect(of(ev, 'impact')).toHaveLength(1);
     expect(e.hp).toBe(e.maxHp);
   });
 
@@ -120,6 +120,131 @@ describe('Frost Nova', () => {
   });
 });
 
+describe('responsiveness', () => {
+  /** Hold the attack button on an enemy, as the game sends it, and do something else along the way. */
+  const whileAttacking = (seed: number, ticks: number, act: (world: World, p: Actor, tick: number) => void) => {
+    const world = make(open(40, 40), seed);
+    const p = world.addPlayer(10, 10);
+    const e = dummy(world, 'snowman', 15, 10);
+    e.hp = e.maxHp = 1e9;
+    const out: SimEvent[] = [];
+    for (let i = 0; i < ticks; i++) {
+      if (i % 5 === 0) world.enqueue({ type: 'attack', actorId: p.id, targetId: e.id });
+      act(world, p, i);
+      world.step();
+      out.push(...world.drainEvents());
+    }
+    return { out, p };
+  };
+  const nova = (world: World, p: Actor) => world.enqueue({ type: 'cast', actorId: p.id, skill: 'frostNova', x: 0, y: 0 });
+
+  it('casts Frost Nova on every single tap, even in the middle of attacking', () => {
+    for (let k = 0; k < 60; k++) {
+      let tapped = -1;
+      let went = -1;
+      whileAttacking(k, 130, (world, p, i) => {
+        if (i === 60 + k) {
+          nova(world, p);
+          tapped = i;
+        }
+        if (went < 0 && tapped >= 0 && (p.cooldowns.frostNova ?? 0) > 0) went = i;
+      });
+      expect(went, `tap at tick ${60 + k}`).toBeGreaterThanOrEqual(0);
+      // Within an eighth of a second.
+      expect(went - tapped).toBeLessThanOrEqual(9);
+    }
+  });
+
+  it('remembers a tap made just before it is ready, but not one made long before', () => {
+    const taps = (early: number) => {
+      const world = make();
+      const p = world.addPlayer(10, 10);
+      p.cooldowns.frostNova = early;
+      nova(world, p);
+      return run(world, early + 0.5);
+    };
+    expect(of(taps(0.3), 'nova')).toHaveLength(1);
+    const late = taps(2);
+    expect(of(late, 'nova')).toHaveLength(0);
+    expect(of(late, 'notReady')).toHaveLength(1);
+  });
+
+  it('throws from where she stands at anything within a shard\'s reach', () => {
+    for (const d of [5, 7, 8, 9, 9.8]) {
+      const world = make(open(40, 40));
+      const p = world.addPlayer(10, 10);
+      const e = dummy(world, 'snowman', 10 + d, 10);
+      world.enqueue({ type: 'attack', actorId: p.id, targetId: e.id });
+      expect(of(run(world, 1.2), 'hit'), `${d} tiles`).toHaveLength(1);
+      expect(p.x, `${d} tiles`).toBe(10);
+    }
+  });
+});
+
+describe('keeping her distance', () => {
+  it('casts Frost Nova without breaking stride', () => {
+    const walk = (cast: boolean) => {
+      const world = make(open(40, 40));
+      const p = world.addPlayer(5, 10);
+      world.enqueue({ type: 'moveTo', actorId: p.id, x: 25, y: 10 });
+      run(world, 0.5);
+      if (cast) world.enqueue({ type: 'cast', actorId: p.id, skill: 'frostNova', x: 0, y: 0 });
+      const out = run(world, 1);
+      return { x: p.x, novas: of(out, 'nova').length };
+    };
+    expect(walk(true).novas).toBe(1);
+    expect(walk(true).x).toBeCloseTo(walk(false).x, 6);
+  });
+
+  it('can be sent walking in the middle of a nova', () => {
+    const world = make(open(40, 40));
+    const p = world.addPlayer(10, 10);
+    world.enqueue({ type: 'cast', actorId: p.id, skill: 'frostNova', x: 0, y: 0 });
+    run(world, 0.05);
+    world.enqueue({ type: 'moveTo', actorId: p.id, x: 20, y: 10 });
+    run(world, 0.2);
+    expect(p.cast?.skill).toBe('frostNova');
+    expect(p.x).toBeGreaterThan(10.2);
+  });
+
+  it('shoots a far enemy across water from her own bank instead of going round', () => {
+    // A river down the middle, with a bridge far to the south.
+    const grid = open(40, 40);
+    for (let y = 0; y < 38; y++) for (const x of [20, 21]) grid.setBlocked(x, y, true);
+    const world = new World(grid, 1, { defs: COMBAT_DEFS, sight: open(40, 40) });
+    const p = world.addPlayer(6, 10);
+    const e = dummy(world, 'snowman', 25, 10);
+    world.enqueue({ type: 'attack', actorId: p.id, targetId: e.id });
+    let farthest = 0;
+    let hit = false;
+    for (let i = 0; i < 300 && !hit; i++) {
+      world.step();
+      farthest = Math.max(farthest, Math.abs(p.y - 10));
+      hit = of(world.drainEvents(), 'hit').length > 0;
+    }
+    expect(hit).toBe(true);
+    expect(p.x).toBeLessThan(20);
+    expect(farthest).toBeLessThan(1);
+    // Clicking the water goes to the edge of it, not over to the other side.
+    world.enqueue({ type: 'moveTo', actorId: p.id, x: 21.8, y: 12.5 });
+    for (let i = 0; i < 300; i++) world.step();
+    expect(p.x).toBeGreaterThan(19);
+    expect(p.x).toBeLessThan(20);
+    expect(Math.abs(p.y - 12.5)).toBeLessThan(1);
+  });
+
+  it('goes round a corner only as far as it takes to get a clear shot', () => {
+    const grid = open(40, 40);
+    for (let y = 5; y < 15; y++) grid.setBlocked(15, y, true);
+    const world = make(grid);
+    const p = world.addPlayer(12, 12);
+    const e = dummy(world, 'snowman', 18, 12);
+    world.enqueue({ type: 'attack', actorId: p.id, targetId: e.id });
+    expect(of(run(world, 3), 'hit')).toHaveLength(1);
+    expect(Math.hypot(p.x - 12, p.y - 12)).toBeLessThan(6);
+  });
+});
+
 describe('chill and freeze', () => {
   it('slows more with each stack, then freezes solid and wears off', () => {
     const world = make();
@@ -156,7 +281,7 @@ describe('enemy behaviour', () => {
   it('wakes the whole pack when one is hurt', () => {
     const world = make();
     world.addPlayer(2, 10);
-    world.addPacks([{ enemy: 'wolf', count: [4, 4], at: [13, 10], radius: 2 }]);
+    world.addPacks([{ enemies: [['wolf', 4, 4]], at: [13, 10], radius: 2 }]);
     const wolves = [...world.actors.values()].filter((a) => a.kind === 'enemy');
     expect(wolves).toHaveLength(4);
     world.damage(wolves[0], 1, { fromX: 2, fromY: 10 });
@@ -244,7 +369,7 @@ describe('death', () => {
     const world = make(open(60, 20));
     const p = world.addPlayer(5, 5);
     p.guard = 1e9;
-    world.addPacks([{ enemy: 'snowman', count: [2, 2], at: [40, 10], radius: 1 }]);
+    world.addPacks([{ enemies: [['snowman', 2, 2]], at: [40, 10], radius: 1 }]);
     const enemies = () => [...world.actors.values()].filter((a) => a.kind === 'enemy');
     for (const e of enemies()) world.damage(e, 9999, { fromX: 0, fromY: 0 });
     expect(enemies()).toHaveLength(0);

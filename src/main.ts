@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { BootScene } from './scenes/BootScene';
+import { CryptScene } from './scenes/CryptScene';
 import { HudScene } from './scenes/HudScene';
 import { OverworldScene } from './scenes/OverworldScene';
 
@@ -16,7 +17,7 @@ const game = new Phaser.Game({
   disableContextMenu: true,
   // On laptops with two graphics chips, ask for the fast one.
   render: { antialias: true, powerPreference: 'high-performance' },
-  scene: [BootScene, OverworldScene, HudScene],
+  scene: [BootScene, OverworldScene, CryptScene, HudScene],
 });
 
 // Phaser polls for size changes and can miss one (seen when the window shrinks), leaving the

@@ -2,15 +2,12 @@ import Phaser from 'phaser';
 import { hash2, noise2, Rng } from '../sim/rng';
 import type { LevelMap, TileDef } from '../world/mapLoader';
 import { hexToNum, lerpColor, shadeNum } from './canvas';
+import { ChunkPainter } from './ChunkPainter';
 import { worldToScreen } from './iso';
 import { GRAIN_VARIANTS } from './textures';
 
 /** Colour the world fades to past the map edge (matches the camera background). */
 export const VOID_COLOR = 0x0b101c;
-/** Not a power of two on purpose: those textures wrap at the edges, which bleeds a dark line into the seam. */
-const CHUNK = 2000;
-/** Chunks overlap by this many px so no seam shows between them when the camera is between pixels. */
-const OVERLAP = 4;
 const SHADOW = 0x141a2a;
 
 /** True if a decorative tree stands at this out-of-map cell. Shared with the scene so shadows match. */
@@ -30,24 +27,8 @@ export function paintGround(scene: Phaser.Scene, map: LevelMap, defs: Record<str
   const top = Math.floor(worldToScreen(-margin, -margin).y) - 48;
   const bottom = Math.ceil(worldToScreen(W + margin, H + margin).y) + 48;
 
-  const chunks: Phaser.GameObjects.RenderTexture[] = [];
-  for (let y = top; y < bottom; y += CHUNK - OVERLAP) {
-    for (let x = left; x < right; x += CHUNK - OVERLAP) {
-      const rt = scene.add
-        .renderTexture(x, y, Math.min(CHUNK, right - x), Math.min(CHUNK, bottom - y))
-        .setOrigin(0, 0)
-        .setDepth(0);
-      rt.fill(VOID_COLOR, 1);
-      chunks.push(rt);
-    }
-  }
-
-  // Stamps are queued and then drawn per chunk in one batch: stamping one at a time flushes
-  // the GPU batch on every call and takes seconds.
-  const queue: { key: string; sx: number; sy: number; reach: number; cfg: Phaser.Types.Textures.StampConfig }[] = [];
-  const stamp = (key: string, sx: number, sy: number, reach: number, cfg: Phaser.Types.Textures.StampConfig) => {
-    queue.push({ key, sx, sy, reach, cfg: { ...cfg, skipBatch: true } });
-  };
+  const painter = new ChunkPainter(scene, { left, right, top, bottom }, VOID_COLOR);
+  const stamp = painter.stamp.bind(painter);
 
   const rng = new Rng(map.variant.length * 31 + 7);
   const inMap = (x: number, y: number) => x >= 0 && y >= 0 && x < W && y < H;
@@ -148,12 +129,5 @@ export function paintGround(scene: Phaser.Scene, map: LevelMap, defs: Record<str
     }
   }
 
-  for (const rt of chunks) {
-    rt.beginDraw();
-    for (const q of queue) {
-      if (q.sx + q.reach < rt.x || q.sx - q.reach > rt.x + rt.width || q.sy + q.reach < rt.y || q.sy - q.reach > rt.y + rt.height) continue;
-      rt.stamp(q.key, undefined, q.sx - rt.x, q.sy - rt.y, q.cfg);
-    }
-    rt.endDraw();
-  }
+  painter.paint();
 }

@@ -1,9 +1,9 @@
 import type { Grid } from '../systems/grid';
-import { hasLineOfSight, nearestWalkable, planPath } from '../systems/pathfinding';
-import { createActor, type Actor } from './actor';
+import { hasLineOfSight, nearestWalkable, nearSide, planPath, planPathToView } from '../systems/pathfinding';
+import { createActor, type Actor, type EliteMod } from './actor';
 import { alertGroup, sendHome, think } from './ai';
 import { heatAt, tickWarmth, type HeatSource } from './cold';
-import type { CombatDefs, SkillDef, SkillId, SpawnGroup } from './defs';
+import type { BlastDef, CombatDefs, ShotDef, SkillDef, SkillId, SpawnGroup } from './defs';
 import { addToBag, createInventory, defaultSlot, findItem, moveItem, SLOT_IDS, type Destination, type Inventory, type SlotId } from './inventory';
 import { plainItem, rollItem, rollRarity, type Item, type Rarity } from './items';
 import { face, followPath, halt, separate, tickKnockback } from './movement';
@@ -21,7 +21,9 @@ const PACK_RESPAWN_DISTANCE = 17;
 /** Ticks between route updates while walking into range of a target. */
 const APPROACH_REPATH_TICKS = 9;
 /** Share of a shard's reach at which she stops walking and throws. */
-const COMFORT_RANGE = 0.85;
+const COMFORT_RANGE = 0.95;
+/** A spell asked for a moment too early still goes off, if it can within this many seconds. */
+const QUEUE_SECONDS = 0.45;
 
 /** How close she has to be to open a present or pick something up. */
 const REACH = 0.95;
@@ -31,6 +33,12 @@ const COIN_REACH = 1.1;
 /** How close she has to be to a lantern to light it or travel from it. */
 const LANTERN_REACH = 1.5;
 const TRAVEL_REACH = 3;
+const STAIRS_REACH = 1.2;
+/** Warmth regained per second where there is no cold. */
+const INDOOR_WARMTH = 5;
+/** Enemies get this much tougher, and hit this much harder, per floor of the crypt. */
+const DEPTH_HP = 0.15;
+const DEPTH_POWER = 0.12;
 /** Fresh drops can't be touched until they've landed. */
 const LAND_SECONDS = 0.45;
 export const UNWRAP_SECONDS = 0.5;
@@ -60,6 +68,8 @@ export type Command =
   | { type: 'interact'; actorId: number; targetId: number }
   /** From beside one lit lantern to another. */
   | { type: 'travel'; actorId: number; lanternId: number }
+  /** The same, to a lantern in another level. */
+  | { type: 'travelAway'; actorId: number; to: LevelTarget }
   /** Move an owned item within the bag, onto the body, or out onto the ground. */
   | { type: 'moveItem'; actorId: number; itemId: number; to: Destination }
   /** Wear an item from the bag in its natural slot. */
@@ -67,18 +77,39 @@ export type Command =
   /** Take an item off and put it in the bag. */
   | { type: 'unequip'; actorId: number; slot: SlotId };
 
+/** Somewhere in this or another level. */
+export interface LevelTarget {
+  level: string;
+  /** stairs: those that lead back here. respawn: wherever the player last used a lantern. */
+  at: 'stairs' | 'lantern' | 'respawn';
+  lantern?: string;
+}
+
 /** What happened during a step, for graphics and sound. The sim never reads these back. */
 export type SimEvent =
   | { type: 'castStart'; actorId: number; skill: SkillId; speed: number }
-  | { type: 'shardHit'; x: number; y: number; dirX: number; dirY: number }
+  | { type: 'impact'; kind: ProjectileKind; x: number; y: number }
   | { type: 'nova'; x: number; y: number; range: number; speed: number }
   | { type: 'hit'; actorId: number; amount: number; x: number; y: number }
   | { type: 'freeze'; actorId: number }
   | { type: 'death'; actorId: number; kind: Actor['kind']; x: number; y: number }
   | { type: 'alert'; actorId: number }
-  | { type: 'windup'; actorId: number; seconds: number }
-  | { type: 'strike'; actorId: number }
+  | { type: 'windup'; actorId: number; seconds: number; move: string | null }
+  | { type: 'strike'; actorId: number; move: string | null }
+  | { type: 'bossWake'; actorId: number }
+  | { type: 'bossRage'; actorId: number }
+  | { type: 'bossDead'; actorId: number; x: number; y: number }
+  | { type: 'summon'; actorId: number; x: number; y: number }
+  /** Something is about to go off here. */
+  | { type: 'fuse'; x: number; y: number; radius: number; seconds: number }
+  | { type: 'blast'; x: number; y: number; radius: number }
+  /** The player has taken the stairs, or a lantern, out of this level. */
+  | { type: 'leave'; actorId: number; to: LevelTarget }
+  /** She rises again, but her last lantern is elsewhere. */
+  | { type: 'rise'; actorId: number }
   | { type: 'noMana'; actorId: number }
+  /** Asked for while it was still cooling down. */
+  | { type: 'notReady'; actorId: number; skill: SkillId }
   | { type: 'unwrapStart'; dropId: number }
   | { type: 'unwrapped'; dropId: number; rarity: Rarity; x: number; y: number }
   | { type: 'coins'; actorId: number; amount: number; x: number; y: number }
@@ -123,10 +154,18 @@ export interface Drop {
   opening: number | null;
 }
 
+export type ProjectileKind = 'shard' | ShotDef['kind'];
+
 export interface Projectile {
   id: number;
+  kind: ProjectileKind;
   ownerId: number;
-  skill: SkillId;
+  /** The spell behind it, for the player's. */
+  skill: SkillId | null;
+  /** Enemy shots: damage before armor. */
+  damage: [min: number, max: number] | null;
+  speed: number;
+  radius: number;
   x: number;
   y: number;
   prevX: number;
@@ -140,6 +179,28 @@ export interface Projectile {
   /** Enemies it can still pass through. */
   pierce: number;
   hit: Set<number>;
+}
+
+/** An explosion waiting to happen. */
+interface Blast {
+  x: number;
+  y: number;
+  radius: number;
+  left: number;
+  damage: [min: number, max: number];
+  power: number;
+}
+
+/** A way out of the level. */
+export interface Exit {
+  id: number;
+  x: number;
+  y: number;
+  standX: number;
+  standY: number;
+  down: boolean;
+  label: string;
+  to: LevelTarget;
 }
 
 interface NovaRing {
@@ -164,6 +225,15 @@ export interface WorldOptions {
   /** What blocks sight and projectiles. Defaults to the walkability grid. */
   sight?: Grid;
   lanterns?: readonly { key: string; name: string; at: readonly [number, number] }[];
+  exits?: readonly { at: readonly [number, number]; stand: readonly [number, number]; down: boolean; label: string; to: LevelTarget }[];
+  /** First id to hand out. Levels that share a player need separate ranges. */
+  idBase?: number;
+  /** Floors below ground. Deeper enemies are stronger and carry better things. */
+  depth?: number;
+  /** Chance for each pack to have an elite leader. */
+  eliteChance?: number;
+  /** Whether wiped-out packs come back in time. */
+  packsReturn?: boolean;
   /** Outdoors: warmth drains except near these. Leave out for places without cold. */
   outdoors?: {
     /** Tiles with a campfire. */
@@ -184,18 +254,23 @@ export class World {
   readonly projectiles = new Map<number, Projectile>();
   readonly drops = new Map<number, Drop>();
   readonly lanterns = new Map<number, Lantern>();
+  readonly exits = new Map<number, Exit>();
   /** Whether warmth drains here. */
   readonly outdoors: boolean;
   private readonly heat: HeatSource[] = [];
   readonly rng: Rng;
   readonly defs: CombatDefs;
   readonly sight: Grid;
-  /** Where players rise after dying: beside the last lantern they lit. */
-  respawnPoint = { x: 0, y: 0 };
-  private nextId = 1;
+  /** Where players rise after dying: beside the last lantern they lit, if that was in this level. */
+  respawnPoint: { x: number; y: number } | null = null;
+  readonly depth: number;
+  private readonly eliteChance: number;
+  private readonly packsReturn: boolean;
+  private nextId: number;
   private queue: Command[] = [];
   private events: SimEvent[] = [];
   private novas: NovaRing[] = [];
+  private blasts: Blast[] = [];
   private readonly packs: Pack[] = [];
   /** Loot has its own dice, so what drops never changes how a fight plays out. */
   private readonly lootRng: Rng;
@@ -209,6 +284,10 @@ export class World {
     this.rng = new Rng(seed);
     this.lootRng = new Rng(seed ^ 0x9e3779b9);
     this.defs = options.defs;
+    this.nextId = (options.idBase ?? 0) + 1;
+    this.depth = options.depth ?? 0;
+    this.eliteChance = options.eliteChance ?? 0;
+    this.packsReturn = options.packsReturn ?? true;
     this.sight = options.sight ?? grid;
     this.outdoors = !!options.outdoors;
     const { campfire, house } = this.defs.warmth.heat;
@@ -218,6 +297,10 @@ export class World {
       const stand = nearestWalkable(grid, at[0], at[1]) ?? { x: at[0], y: at[1] };
       const id = this.nextId++;
       this.lanterns.set(id, { id, key, name, x: at[0] + 0.5, y: at[1] + 0.5, standX: stand.x + 0.5, standY: stand.y + 0.5, lit: false });
+    }
+    for (const { at, stand, ...rest } of options.exits ?? []) {
+      const id = this.nextId++;
+      this.exits.set(id, { id, x: at[0] + 0.5, y: at[1] + 0.5, standX: stand[0] + 0.5, standY: stand[1] + 0.5, ...rest });
     }
   }
 
@@ -251,7 +334,7 @@ export class World {
   }
 
   /** Without a group the enemy is on its own. */
-  addEnemy(type: string, x: number, y: number, group?: number): Actor {
+  addEnemy(type: string, x: number, y: number, group?: number, elite = false): Actor {
     const d = this.defs.enemies[type];
     if (!d) throw new Error(`Unknown enemy "${type}"`);
     const id = this.nextId++;
@@ -266,7 +349,11 @@ export class World {
       radius: d.radius,
       speed: d.speed,
       mass: d.mass,
-      hp: d.hp,
+      boss: !!d.boss,
+      level: d.level + this.depth,
+      power: 1 + DEPTH_POWER * Math.max(0, this.depth - 1),
+      // Bosses are balanced for the floor they live on.
+      hp: Math.round(d.hp * (d.boss ? 1 : 1 + DEPTH_HP * Math.max(0, this.depth - 1))),
       dirX: Math.cos(angle),
       dirY: Math.sin(angle),
       ai: {
@@ -277,10 +364,69 @@ export class World {
         homeX: x,
         homeY: y,
         group: group ?? -id,
+        move: null,
+        cooldowns: {},
+        awake: false,
+        enraged: false,
       },
     });
+    if (elite) this.promote(actor);
     this.actors.set(actor.id, actor);
     return actor;
+  }
+
+  /** Turn an enemy into an elite: named, tougher, with one or two special traits. */
+  private promote(a: Actor): void {
+    const e = this.defs.elites;
+    const pool = Object.keys(e.mods) as EliteMod[];
+    const count = this.rng.chance(e.secondModChance) ? 2 : 1;
+    for (let i = 0; i < count; i++) a.elite.push(pool.splice(this.rng.int(0, pool.length - 1), 1)[0]);
+    a.name = `${this.rng.pick(e.names)} ${e.mods[a.elite[0]].label}`;
+    a.hp = a.maxHp = Math.round(a.maxHp * e.hp);
+    a.power *= e.power;
+    a.mass *= 2;
+    a.radius *= 1.15;
+    a.level += 1;
+    if (a.elite.includes('frenzied')) {
+      a.haste = e.frenzy;
+      a.speed *= 1 + (e.frenzy - 1) * 0.6;
+    }
+  }
+
+  // -- Coming and going -------------------------------------------------------------------------
+
+  /** Take a player out of this level. Whatever was after them loses interest. */
+  release(player: Actor): void {
+    this.actors.delete(player.id);
+    this.projectiles.clear();
+    this.novas = [];
+    this.blasts = [];
+    this.queue = [];
+    this.respawnPoint = null;
+    for (const b of this.actors.values()) if (b.ai && b.ai.mode !== 'idle') sendHome(b);
+  }
+
+  /** Bring a player in, raising them if they died. */
+  receive(player: Actor, x: number, y: number): void {
+    this.actors.set(player.id, player);
+    player.cast = player.queued = null;
+    player.attackTarget = player.interactTarget = null;
+    this.place(player, x, y);
+    if (player.dead) this.revive(player);
+    // A moment's grace on arrival.
+    player.guard = Math.max(player.guard, 1.2);
+  }
+
+  /** Time that passed while nobody was here. */
+  catchUp(seconds: number): void {
+    for (const p of this.packs) p.empty += seconds;
+    for (const b of this.actors.values()) {
+      if (!b.ai || b.ai.mode === 'idle') continue;
+      b.ai.mode = 'idle';
+      b.hp = b.maxHp;
+      this.place(b, b.ai.homeX, b.ai.homeY);
+    }
+    if (this.packsReturn) this.stepPacks(0);
   }
 
   /** Register packs of enemies. They respawn some time after being wiped out. */
@@ -348,6 +494,7 @@ export class World {
     separate(this.grid, actors);
     this.stepProjectiles(dt);
     this.stepNovas(dt);
+    this.stepBlasts(dt);
     this.stepDrops(dt);
     this.stepPacks(dt);
     this.tick++;
@@ -379,23 +526,38 @@ export class World {
   private kill(a: Actor): void {
     a.dead = true;
     a.deadTime = 0;
-    a.cast = null;
+    a.cast = a.queued = null;
     a.attackTarget = null;
     a.interactTarget = null;
     halt(a);
     this.emit({ type: 'death', actorId: a.id, kind: a.kind, x: a.x, y: a.y });
     if (a.kind === 'enemy') {
+      const def = this.defs.enemies[a.type];
+      if (def.deathBlast) this.addBlast(a, def.deathBlast);
+      if (a.elite.includes('burning')) this.addBlast(a, this.defs.elites.burningBlast);
       this.actors.delete(a.id);
       const pack = this.packs.find((p) => p.group === a.ai!.group);
-      if (pack) pack.alive--;
-      this.dropLoot(a);
+      if (pack && !a.summoned) pack.alive--;
+      if (!a.summoned) this.dropLoot(a);
+      if (a.boss) {
+        // Everything he called up dies with him.
+        for (const b of [...this.actors.values()]) if (b.summoned && b.ai?.group === a.ai!.group) this.kill(b);
+        this.blasts = [];
+        for (const p of [...this.projectiles.values()]) if (p.damage) this.projectiles.delete(p.id);
+        this.emit({ type: 'bossDead', actorId: a.id, x: a.x, y: a.y });
+      }
     }
   }
 
   // -- Cold and lanterns ------------------------------------------------------------------------
 
   private stepWarmth(a: Actor, dt: number): void {
-    if (!this.outdoors) return;
+    if (!this.outdoors) {
+      a.warmth = Math.min(this.defs.warmth.max, a.warmth + INDOOR_WARMTH * dt);
+      a.warming = a.warmth < this.defs.warmth.max;
+      a.cold = a.warmth <= this.defs.warmth.low;
+      return;
+    }
     const bite = tickWarmth(a, this.defs.warmth, heatAt(this.heat, a.x, a.y), dt);
     if (bite <= 0) return;
     // Cold gets through armor, and nothing heals while it does.
@@ -426,6 +588,23 @@ export class World {
     this.emit({ type: 'lanternLit', actorId: a.id, lanternId: l.id });
   }
 
+  private reachExit(a: Actor, e: Exit): void {
+    if (Math.hypot(e.standX - a.x, e.standY - a.y) > STAIRS_REACH && Math.hypot(e.x - a.x, e.y - a.y) > STAIRS_REACH) {
+      if (a.path.length > 0) return;
+      a.path = planPath(this.grid, a, { x: e.standX, y: e.standY }, a.radius);
+      if (a.path.length === 0) a.interactTarget = null;
+      return;
+    }
+    a.interactTarget = null;
+    halt(a);
+    this.emit({ type: 'leave', actorId: a.id, to: e.to });
+  }
+
+  /** Whether the actor is standing by a lit lantern. */
+  private litLanternNear(a: Actor): Lantern | undefined {
+    return [...this.lanterns.values()].find((l) => l.lit && Math.hypot(l.x - a.x, l.y - a.y) <= TRAVEL_REACH);
+  }
+
   private lightLantern(l: Lantern): void {
     l.lit = true;
     this.heat.push({ x: l.x, y: l.y, w: 0, h: 0, ...this.defs.warmth.heat.lantern });
@@ -433,7 +612,7 @@ export class World {
 
   private travel(a: Actor, lanternId: number): void {
     const to = this.lanterns.get(lanternId);
-    const from = [...this.lanterns.values()].find((l) => l.lit && Math.hypot(l.x - a.x, l.y - a.y) <= TRAVEL_REACH);
+    const from = this.litLanternNear(a);
     if (!to?.lit || !from || from === to) return;
     a.cast = null;
     a.attackTarget = a.interactTarget = null;
@@ -448,12 +627,19 @@ export class World {
     const table = this.defs.loot.tables[a.type];
     if (!table) return;
     const rng = this.lootRng;
+    if (table.presents || a.elite.length > 0) {
+      // Bosses and elites always leave something good.
+      this.addDrop(a.x, a.y, { kind: 'coins', amount: rng.int(table.coins[0], table.coins[1]) * (a.elite.length > 0 ? 3 : 1) });
+      const n = table.presents ?? 2;
+      for (let i = 0; i < n; i++) this.dropPresent(a.x, a.y, a.level, i === 0 ? (table.atLeast ?? 'magic') : (table.othersAtLeast ?? 'common'));
+      return;
+    }
     if (rng.chance(table.coinChance)) {
       this.addDrop(a.x, a.y, { kind: 'coins', amount: rng.int(table.coins[0], table.coins[1]) });
     }
     if (rng.chance(table.presentChance * (1 + this.missedPresents * PITY_PER_MISS))) {
       this.missedPresents = 0;
-      this.dropPresent(a.x, a.y, this.defs.enemies[a.type].level);
+      this.dropPresent(a.x, a.y, a.level);
     } else {
       this.missedPresents++;
     }
@@ -525,6 +711,8 @@ export class World {
   private reachFor(a: Actor, targetId: number): void {
     const lantern = this.lanterns.get(targetId);
     if (lantern) return this.reachLantern(a, lantern);
+    const exit = this.exits.get(targetId);
+    if (exit) return this.reachExit(a, exit);
     const d = this.drops.get(targetId);
     if (!d || d.opening !== null) {
       a.interactTarget = null;
@@ -579,13 +767,16 @@ export class World {
     const a = this.actors.get(cmd.actorId);
     if (!a) return;
     if (a.dead) {
-      if (cmd.type === 'respawn' && a.deadTime >= this.defs.player.respawnDelay) this.respawn(a);
+      if (cmd.type === 'respawn' && a.deadTime >= this.defs.player.respawnDelay) {
+        if (this.respawnPoint) this.respawn(a, this.respawnPoint);
+        else this.emit({ type: 'rise', actorId: a.id });
+      }
       return;
     }
     switch (cmd.type) {
       case 'moveTo':
         a.attackTarget = a.interactTarget = null;
-        a.path = planPath(this.grid, a, { x: cmd.x, y: cmd.y }, a.radius);
+        a.path = planPath(this.grid, a, nearSide(this.grid, a, cmd), a.radius);
         break;
       case 'stop':
         a.attackTarget = a.interactTarget = null;
@@ -603,6 +794,9 @@ export class World {
         break;
       case 'travel':
         this.travel(a, cmd.lanternId);
+        break;
+      case 'travelAway':
+        if (this.litLanternNear(a)) this.emit({ type: 'leave', actorId: a.id, to: cmd.to });
         break;
       case 'moveItem':
         if (a.inventory) this.rearrange(a, a.inventory, cmd.itemId, cmd.to);
@@ -622,11 +816,34 @@ export class World {
         break;
       }
       case 'cast':
-        this.startCast(a, cmd.skill, cmd.x, cmd.y);
+        this.requestCast(a, cmd.skill, cmd.x, cmd.y);
         break;
       case 'respawn':
         break;
     }
+  }
+
+  /**
+   * The player asked for a spell. The basic attack simply repeats while its button is held, but
+   * anything else must never be swallowed: it cuts in once the shard under way has left the
+   * staff, or waits a moment if it has to.
+   */
+  private requestCast(a: Actor, skill: SkillId, x: number, y: number): void {
+    if (skill === 'iceShard') {
+      this.startCast(a, skill, x, y);
+      return;
+    }
+    const wait = a.cooldowns[skill] ?? 0;
+    if (wait > QUEUE_SECONDS) {
+      this.emit({ type: 'notReady', actorId: a.id, skill });
+      return;
+    }
+    if (a.mana >= this.defs.skills[skill].mana && (wait > 0 || a.frozen > 0 || (a.cast && !a.cast.fired))) {
+      a.queued = { skill, x, y, left: QUEUE_SECONDS };
+      return;
+    }
+    if (a.cast?.fired) a.cast = null;
+    this.startCast(a, skill, x, y);
   }
 
   /** Begin a cast if the actor is free, off cooldown and has the mana. */
@@ -640,9 +857,12 @@ export class World {
     a.mana -= def.mana;
     a.cooldowns[skill] = def.cooldown * (def.kind === 'nova' ? 1 - Math.min(75, a.stats.novaCooldown) / 100 : 1);
     a.cast = { skill, x, y, time: 0, fired: false };
-    a.path = [];
-    a.attackTarget = a.interactTarget = null;
-    if (def.kind === 'projectile') face(a, x, y);
+    // A nova bursts out around her, so she carries on with whatever she was doing. A throw takes a stand.
+    if (def.kind === 'projectile') {
+      a.path = [];
+      a.attackTarget = a.interactTarget = null;
+      face(a, x, y);
+    }
     this.emit({ type: 'castStart', actorId: a.id, skill, speed: castSpeed(a) });
     return true;
   }
@@ -661,16 +881,25 @@ export class World {
         c.fired = true;
         this.fire(a, c.skill, def, c.x, c.y);
       }
-      if (c.time >= def.duration) a.cast = null;
+      // Once the shard is away, a waiting spell needn't wait for her to lower the staff.
+      if (c.time >= def.duration || (c.fired && a.queued)) a.cast = null;
+    }
+    if (a.queued) {
+      const q = a.queued;
+      q.left -= dt;
+      if (!a.cast && (a.cooldowns[q.skill] ?? 0) <= 0) {
+        a.queued = null;
+        this.startCast(a, q.skill, q.x, q.y);
+      } else if (q.left <= 0 && !a.cast) a.queued = null;
     }
     // A move ordered mid-cast waits in `path` until the cast is over.
-    a.pace = a.cast ? 0 : 1;
+    a.pace = a.cast && this.defs.skills[a.cast.skill].kind === 'projectile' ? 0 : 1;
     if (a.cast) return;
     if (a.attackTarget !== null) this.approach(a, a.attackTarget);
     else if (a.interactTarget !== null) this.reachFor(a, a.interactTarget);
   }
 
-  /** Close in on the chosen enemy until a shard can reach it, then throw one. */
+  /** Go to the nearest place a shard can reach the chosen enemy from, then throw one. */
   private approach(a: Actor, targetId: number): void {
     const t = this.actors.get(targetId);
     if (!t || t.dead) {
@@ -688,7 +917,9 @@ export class World {
       return;
     }
     if (a.path.length === 0 || this.tick % APPROACH_REPATH_TICKS === 0) {
-      a.path = planPath(this.grid, a, t, a.radius);
+      // A little inside her reach, so arriving there is enough to throw.
+      const reach = def.range * COMFORT_RANGE - 0.3;
+      a.path = planPathToView(this.grid, this.sight, a, t, reach, a.radius, def.radius + 0.06) ?? planPath(this.grid, a, t, a.radius);
     }
   }
 
@@ -709,8 +940,12 @@ export class World {
       const id = this.nextId++;
       this.projectiles.set(id, {
         id,
+        kind: 'shard',
         ownerId: a.id,
         skill,
+        damage: null,
+        speed: def.speed,
+        radius: def.radius,
         x: a.x,
         y: a.y,
         prevX: a.x,
@@ -722,6 +957,50 @@ export class World {
         pierce: a.stats.pierce,
         hit: new Set(),
       });
+    }
+  }
+
+  /** Send something at the player. */
+  shoot(a: Actor, shot: ShotDef, damage: [number, number], dirX: number, dirY: number): void {
+    const id = this.nextId++;
+    this.projectiles.set(id, {
+      id,
+      kind: shot.kind,
+      ownerId: a.id,
+      skill: null,
+      damage: [damage[0] * a.power, damage[1] * a.power],
+      speed: shot.speed,
+      radius: shot.radius,
+      x: a.x,
+      y: a.y,
+      prevX: a.x,
+      prevY: a.y,
+      dirX,
+      dirY,
+      left: shot.range,
+      power: 1,
+      // Fire racing along the floor doesn't stop for anyone.
+      pierce: shot.kind === 'wave' ? Infinity : 0,
+      hit: new Set(),
+    });
+  }
+
+  private addBlast(a: Actor, b: BlastDef): void {
+    this.blasts.push({ x: a.x, y: a.y, radius: b.radius, left: b.delay, damage: b.damage, power: a.power });
+    this.emit({ type: 'fuse', x: a.x, y: a.y, radius: b.radius, seconds: b.delay });
+  }
+
+  private stepBlasts(dt: number): void {
+    const due: Blast[] = [];
+    for (const b of this.blasts) if ((b.left -= dt) <= 0) due.push(b);
+    if (due.length === 0) return;
+    this.blasts = this.blasts.filter((b) => b.left > 0);
+    for (const b of due) {
+      this.emit({ type: 'blast', x: b.x, y: b.y, radius: b.radius });
+      for (const t of this.actors.values()) {
+        if (t.kind !== 'player' || t.dead || Math.hypot(t.x - b.x, t.y - b.y) > b.radius) continue;
+        this.damage(t, this.roll(b.damage) * b.power, { knockback: 5, fromX: b.x, fromY: b.y });
+      }
     }
   }
 
@@ -743,8 +1022,8 @@ export class World {
 
   private stepProjectiles(dt: number): void {
     for (const p of [...this.projectiles.values()]) {
-      const def = this.defs.skills[p.skill];
-      const travel = Math.min(p.left, def.speed * dt);
+      const foe = p.damage ? 'player' : 'enemy';
+      const travel = Math.min(p.left, p.speed * dt);
       p.prevX = p.x;
       p.prevY = p.y;
       p.x += p.dirX * travel;
@@ -754,24 +1033,27 @@ export class World {
       let victim: Actor | null = null;
       let best = Infinity;
       for (const t of this.actors.values()) {
-        if (t.kind !== 'enemy' || t.dead || p.hit.has(t.id)) continue;
+        if (t.kind !== foe || t.dead || p.hit.has(t.id)) continue;
         const d = Math.hypot(t.x - p.x, t.y - p.y);
-        if (d < t.radius + def.radius && d < best) {
+        if (d < t.radius + p.radius && d < best) {
           best = d;
           victim = t;
         }
       }
       if (victim) {
         p.hit.add(victim.id);
-        this.strikeWith(p.ownerId, def, victim, p.x - p.dirX, p.y - p.dirY, p.power);
+        if (p.damage) this.damage(victim, this.rng.range(...p.damage), { knockback: 2, fromX: p.x - p.dirX, fromY: p.y - p.dirY });
+        else this.strikeWith(p.ownerId, this.defs.skills[p.skill!], victim, p.x - p.dirX, p.y - p.dirY, p.power);
         if (p.pierce-- > 0) {
-          this.emit({ type: 'shardHit', x: p.x, y: p.y, dirX: p.dirX, dirY: p.dirY });
+          this.emit({ type: 'impact', kind: p.kind, x: p.x, y: p.y });
           victim = null;
         }
       }
-      if (victim || p.left <= 1e-6 || !this.sight.isWalkablePoint(p.x, p.y)) {
+      // Fire that runs along the floor can't climb over what a thrown thing clears.
+      const way = p.kind === 'wave' ? this.grid : this.sight;
+      if (victim || p.left <= 1e-6 || !way.isWalkablePoint(p.x, p.y)) {
         this.projectiles.delete(p.id);
-        this.emit({ type: 'shardHit', x: p.x, y: p.y, dirX: p.dirX, dirY: p.dirY });
+        this.emit({ type: 'impact', kind: p.kind, x: p.x, y: p.y });
       }
     }
   }
@@ -791,7 +1073,14 @@ export class World {
     this.novas = this.novas.filter((n) => n.r < this.defs.skills[n.skill].range);
   }
 
-  private respawn(a: Actor): void {
+  private respawn(a: Actor, at: { x: number; y: number }): void {
+    this.revive(a);
+    this.place(a, at.x, at.y);
+    for (const b of this.actors.values()) if (b.ai && b.ai.mode !== 'idle') sendHome(b);
+    this.emit({ type: 'respawn', actorId: a.id });
+  }
+
+  private revive(a: Actor): void {
     a.dead = false;
     a.hp = a.maxHp;
     a.mana = a.maxMana;
@@ -800,13 +1089,12 @@ export class World {
     a.cold = false;
     a.frostbite = 0;
     a.cooldowns = {};
+    a.slowed = 0;
     a.guard = this.defs.player.respawnGuard;
-    this.place(a, this.respawnPoint.x, this.respawnPoint.y);
-    for (const b of this.actors.values()) if (b.ai && b.ai.mode !== 'idle') sendHome(b);
-    this.emit({ type: 'respawn', actorId: a.id });
   }
 
   private stepPacks(dt: number): void {
+    if (!this.packsReturn) return;
     for (const p of this.packs) {
       if (p.alive > 0) continue;
       p.empty += dt;
@@ -821,8 +1109,10 @@ export class World {
   }
 
   private spawnPack(p: Pack): void {
-    const { enemy, count, at, radius } = p.spawn;
-    const n = this.roll(count);
+    const { enemies, at, radius } = p.spawn;
+    const types = enemies.flatMap(([type, min, max]) => new Array<string>(this.roll([min, max])).fill(type));
+    const n = types.length;
+    const led = p.spawn.elite || this.rng.chance(this.eliteChance);
     p.alive = 0;
     p.empty = 0;
     for (let i = 0; i < n; i++) {
@@ -830,7 +1120,7 @@ export class World {
       const r = n === 1 ? 0 : radius * this.rng.range(0.4, 1);
       const tile = nearestWalkable(this.grid, Math.floor(at[0] + Math.cos(angle) * r), Math.floor(at[1] + Math.sin(angle) * r));
       if (!tile) continue;
-      this.addEnemy(enemy, tile.x + 0.5, tile.y + 0.5, p.group);
+      this.addEnemy(types[i], tile.x + 0.5, tile.y + 0.5, p.group, led && i === 0 && !this.defs.enemies[types[i]].boss);
       p.alive++;
     }
   }

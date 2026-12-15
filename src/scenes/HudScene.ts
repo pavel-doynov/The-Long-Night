@@ -4,10 +4,12 @@ import type { Actor } from '../sim/actor';
 import type { CombatDefs, SkillId } from '../sim/defs';
 import type { Item } from '../sim/items';
 import { Rng } from '../sim/rng';
+import type { Level } from '../sim/session';
 import type { Command, Drop, Lantern } from '../sim/world';
 import { InventoryPanel } from '../ui/InventoryPanel';
 import { ItemTooltip } from '../ui/ItemTooltip';
-import { LanternMenu } from '../ui/LanternMenu';
+import { LanternMenu, type LanternEntry } from '../ui/LanternMenu';
+import { Minimap } from '../ui/Minimap';
 
 export interface HudData {
   player: Actor;
@@ -16,7 +18,10 @@ export interface HudData {
   focus: () => Actor | null;
   /** The item on the ground under the cursor. */
   hoveredDrop: () => Drop | null;
-  lanterns: ReadonlyMap<number, Lantern>;
+  /** The boss being fought, if any. */
+  boss: () => Actor | null;
+  lanterns: () => LanternEntry[];
+  level: Level;
   emit: (cmd: Command) => void;
 }
 
@@ -33,6 +38,7 @@ const PAD_BOTTOM = 28;
 const FONT = 'Georgia, serif';
 /** The warmth bar, lying along the top of the skill bar. */
 const WARMTH_H = 14;
+const BOSS_W = 460;
 
 interface Slot {
   skill: SkillId | null;
@@ -72,6 +78,14 @@ export class HudScene extends Phaser.Scene {
   private targetBox!: Phaser.GameObjects.Container;
   private targetName!: Phaser.GameObjects.Text;
   private targetFill!: Phaser.GameObjects.Rectangle;
+  private bossBox!: Phaser.GameObjects.Container;
+  private bossName!: Phaser.GameObjects.Text;
+  private bossFill!: Phaser.GameObjects.Rectangle;
+  private bossGhost!: Phaser.GameObjects.Rectangle;
+  private bossShown = 1;
+  private titleCard!: Phaser.GameObjects.Container;
+  private titleText!: Phaser.GameObjects.Text;
+  private subtitleText!: Phaser.GameObjects.Text;
   private hurt!: Phaser.GameObjects.Image;
   private hurtFlash = 0;
   private manaFlash = 0;
@@ -83,6 +97,8 @@ export class HudScene extends Phaser.Scene {
   private panel = new Phaser.Geom.Rectangle();
   private inventory!: InventoryPanel;
   private lanternMenu!: LanternMenu;
+  private minimap!: Minimap;
+  private notReadyFlash: Partial<Record<SkillId, number>> = {};
   private frost!: Phaser.GameObjects.Image;
   private frostShown = 0;
   private warmth!: Phaser.GameObjects.Container;
@@ -132,6 +148,17 @@ export class HudScene extends Phaser.Scene {
       .container(0, 34, [this.add.rectangle(0, 20, 242, 15, 0x0b0e18, 0.85).setStrokeStyle(1, 0x6b5a3e), this.targetFill, this.targetName])
       .setVisible(false);
 
+    this.bossName = this.add.text(0, -20, '', { fontFamily: FONT, fontSize: '22px', color: '#ffd9a0', stroke: '#1a0806', strokeThickness: 5 }).setOrigin(0.5);
+    this.bossGhost = this.add.rectangle(-BOSS_W / 2, 4, BOSS_W, 14, 0xf0c070).setOrigin(0, 0.5);
+    this.bossFill = this.add.rectangle(-BOSS_W / 2, 4, BOSS_W, 14, 0xc23a1e).setOrigin(0, 0.5);
+    this.bossShown = 1;
+    this.bossBox = this.add
+      .container(0, 0, [this.add.rectangle(0, 4, BOSS_W + 8, 22, 0x0b0e18, 0.92).setStrokeStyle(2, 0xb8924e), this.bossGhost, this.bossFill, this.add.rectangle(0, 4, 2, 14, 0x0b0e18), this.bossName])
+      .setVisible(false);
+    this.titleText = this.add.text(0, 0, '', { fontFamily: FONT, fontSize: '40px', color: '#f3dfb0', stroke: '#0a0d18', strokeThickness: 7 }).setOrigin(0.5);
+    this.subtitleText = this.add.text(0, 38, '', { fontFamily: FONT, fontSize: '21px', color: '#c9d4ec', stroke: '#0a0d18', strokeThickness: 5 }).setOrigin(0.5);
+    this.titleCard = this.add.container(0, 0, [this.titleText, this.subtitleText]).setAlpha(0);
+
     this.deathShade = this.add.rectangle(0, 0, 10, 10, 0x05070f, 0.62).setOrigin(0);
     const title = this.add
       .text(0, -24, 'The night takes you', { fontFamily: FONT, fontSize: '42px', color: '#d8534e', stroke: '#12050a', strokeThickness: 7 })
@@ -141,7 +168,7 @@ export class HudScene extends Phaser.Scene {
     this.death = this.add.container(0, 0, [title, this.deathHint]).setAlpha(0);
 
     this.help = this.add
-      .text(0, 0, 'Left click: walk, or attack an enemy   ·   Right click: Frost Nova   ·   Shift + left click: attack on the spot', {
+      .text(0, 0, 'Left click: walk, or attack an enemy   ·   Right click: Frost Nova   ·   Shift + left click: attack on the spot   ·   M: map', {
         fontFamily: FONT,
         fontSize: '14px',
         color: '#d5deee',
@@ -150,15 +177,21 @@ export class HudScene extends Phaser.Scene {
         align: 'center',
       })
       .setOrigin(0.5, 1);
-    this.tweens.add({ targets: this.help, alpha: 0, delay: 14000, duration: 2000 });
+    // The controls only need explaining once.
+    if (this.registry.get('helpShown')) this.help.setAlpha(0);
+    else this.tweens.add({ targets: this.help, alpha: 0, delay: 14000, duration: 2000 });
+    this.registry.set('helpShown', true);
 
     this.itemTip = new ItemTooltip(this, data.defs.loot, 30);
     this.inventory = new InventoryPanel(this, data.player, data.defs, this.itemTip, data.emit, 20);
-    this.lanternMenu = new LanternMenu(this, data.player, data.lanterns, data.emit, 18);
+    this.minimap = new Minimap(this, data.level, data.player, 6);
+    if (this.registry.get('bigMap')) this.minimap.toggle(true);
+    this.notReadyFlash = {};
+    this.lanternMenu = new LanternMenu(this, data.player, data.lanterns, data.level.key, data.emit, 18);
     this.coinText = this.add.text(-34, 0, '0', { fontFamily: FONT, fontSize: '19px', color: '#ffdf94', stroke: '#0a0d18', strokeThickness: 4 }).setOrigin(1, 0.5);
     this.coinBox = this.add.container(0, 26, [this.add.image(-16, 0, 'coin').setDisplaySize(26, 26), this.coinText]);
     this.coinsShown = data.player.inventory!.coins;
-    this.toldAboutBag = false;
+    this.toldAboutBag = !!this.registry.get('toldAboutBag');
     this.message = this.add
       .text(0, 0, '', { fontFamily: FONT, fontSize: '17px', color: '#ffffff', stroke: '#0a0f1e', strokeThickness: 4, align: 'center' })
       .setOrigin(0.5, 1)
@@ -167,12 +200,15 @@ export class HudScene extends Phaser.Scene {
     this.input.on('pointerdown', this.onPointerDown, this);
     this.input.on('pointerup', (p: Phaser.Input.Pointer) => this.inventory.onUp(p));
     this.input.keyboard?.on('keydown-I', () => this.toggleBag());
+    this.input.keyboard?.on('keydown-M', () => this.toggleMap());
     this.input.keyboard?.on('keydown-ESC', () => {
+      if (this.minimap.big) this.toggleMap();
       this.inventory.toggle(false);
       this.lanternMenu.hide();
     });
 
     this.layout();
+    if (data.level.subtitle || data.level.left > 0) this.announce(data.level.title, data.level.subtitle);
     this.scale.on('resize', this.layout, this);
     this.events.once('shutdown', () => this.scale.off('resize', this.layout, this));
   }
@@ -189,7 +225,22 @@ export class HudScene extends Phaser.Scene {
       return;
     }
     if (this.inventory.holding || this.inventory.contains(p.x, p.y)) this.clickUsedOn = this.game.loop.frame;
+    else if (p.button === 0 && this.minimap.contains(p.x, p.y)) {
+      this.clickUsedOn = this.game.loop.frame;
+      this.toggleMap();
+      return;
+    }
     this.inventory.onDown(p);
+  }
+
+  private toggleMap(): void {
+    this.minimap.toggle();
+    this.registry.set('bigMap', this.minimap.big);
+  }
+
+  /** Blink a skill that was asked for too early. */
+  onNotReady(skill: SkillId): void {
+    this.notReadyFlash[skill] = 1;
   }
 
   /** How far the open bag pushes the view aside, px. */
@@ -202,6 +253,7 @@ export class HudScene extends Phaser.Scene {
     this.inventory.toggle();
     if (!this.toldAboutBag) this.message.setAlpha(0);
     this.toldAboutBag = true;
+    this.registry.set('toldAboutBag', true);
   }
 
   /** A line of text above the skill bar that fades away. */
@@ -213,8 +265,18 @@ export class HudScene extends Phaser.Scene {
     this.tweens.add({ targets: this.message, alpha: 0, delay: seconds * 1000, duration: 500 });
   }
 
+  /** A title across the screen: a new level, or the end of something. */
+  announce(title: string, subtitle: string): void {
+    this.tweens.killTweensOf(this.titleCard);
+    this.titleText.setText(title);
+    this.subtitleText.setText(subtitle);
+    this.titleCard.setAlpha(0);
+    this.tweens.add({ targets: this.titleCard, alpha: 1, duration: 500 });
+    this.tweens.add({ targets: this.titleCard, alpha: 0, delay: 3200, duration: 900 });
+  }
+
   onLanternLit(l: Lantern): void {
-    const first = [...this.info.lanterns.values()].filter((o) => o.lit).length === 1;
+    const first = this.info.lanterns().filter((o) => o.lantern.lit).length === 1;
     this.say(first ? `The ${l.name} lantern burns again\nYou will rise here if you fall. Light others to travel between them.` : `The ${l.name} lantern burns again`, '#ffe2a0', first ? 6 : 3);
   }
 
@@ -234,7 +296,7 @@ export class HudScene extends Phaser.Scene {
   /** True over the orbs, skill bar and bag, so clicks there don't send her walking. */
   covers(x: number, y: number): boolean {
     const inOrb = (o: Orb) => Phaser.Math.Distance.Between(x, y, o.root.x, o.root.y) < (ORB / 2) * o.root.scale;
-    if (this.inventory.holding || this.inventory.contains(x, y) || this.lanternMenu.contains(x, y) || this.clickUsedOn === this.game.loop.frame) return true;
+    if (this.inventory.holding || this.inventory.contains(x, y) || this.lanternMenu.contains(x, y) || this.minimap.contains(x, y) || this.clickUsedOn === this.game.loop.frame) return true;
     return this.panel.contains(x, y) || inOrb(this.health) || inOrb(this.mana);
   }
 
@@ -281,16 +343,32 @@ export class HudScene extends Phaser.Scene {
     }
     this.coinText.setText(String(coins));
     this.coinBox.setVisible(!this.inventory.open);
+    this.minimap.setVisible(!this.inventory.open);
+    this.minimap.update();
+    for (const k of Object.keys(this.notReadyFlash) as SkillId[]) this.notReadyFlash[k] = Math.max(0, this.notReadyFlash[k]! - dt * 3.5);
 
     // Red edges when hurt, and a slow pulse when close to death.
     this.hurtFlash = Math.max(0, this.hurtFlash - dt * 1.8);
     const low = p.dead ? 0 : Phaser.Math.Clamp((0.35 - p.hp / p.maxHp) / 0.35, 0, 1);
     this.hurt.setAlpha(Math.min(1, this.hurtFlash * 0.8 + low * (0.35 + 0.2 * Math.sin(time / 260))));
 
-    const t = p.dead ? null : this.info.focus();
-    this.targetBox.setVisible(!!t);
+    const boss = this.info.boss();
+    this.bossBox.setVisible(!!boss);
+    if (boss) {
+      const f = boss.hp / boss.maxHp;
+      if (f > this.bossShown) this.bossShown = f;
+      this.bossShown += (f - this.bossShown) * (1 - Math.exp(-dt * 2.5));
+      this.bossName.setText(boss.name);
+      this.bossFill.setScale(f, 1).setFillStyle(boss.ai!.enraged ? 0xff6a20 : 0xc23a1e);
+      this.bossGhost.setScale(this.bossShown, 1);
+    }
+    const focus = p.dead ? null : this.info.focus();
+    const t = focus?.boss ? null : focus;
+    this.targetBox.setVisible(!!t).setY(boss ? 96 : 34);
     if (t) {
       this.targetName.setText(t.name);
+      const color = t.elite.length > 0 ? this.info.defs.elites.mods[t.elite[0]].color : '#f1e9dc';
+      if (this.targetName.style.color !== color) this.targetName.setColor(color);
       this.targetFill.setScale(t.hp / t.maxHp, 1);
       this.targetFill.setFillStyle(t.frozen > 0 ? 0x4f9ee0 : 0xb3262e);
     }
@@ -320,10 +398,13 @@ export class HudScene extends Phaser.Scene {
     (this.warmth.getAt(0) as Phaser.GameObjects.Rectangle).setSize(barWidth, WARMTH_H);
     this.lanternMenu.layout();
     this.targetBox.setX(w / 2);
+    this.bossBox.setPosition(w / 2, 48).setScale(Math.min(1, (w - 40) / BOSS_W));
+    this.titleCard.setPosition(w / 2, h * 0.26).setScale(Math.min(1, w / 560));
     this.deathShade.setSize(w, h);
     this.death.setPosition(w / 2, h * 0.42).setScale(Math.min(1, w / 520));
     this.inventory.layout(w, h - (ORB + 20) * s);
-    this.coinBox.setX(w - 12);
+    const below = this.minimap.layout(w, Math.min(s, 1));
+    this.coinBox.setPosition(w - 12, below + 20);
     this.message.setPosition(w / 2, h - (ORB + 76) * s).setWordWrapWidth(w - 40);
     this.help.setPosition(w / 2, h - (ORB + 34) * s).setWordWrapWidth(w - 40);
   }
@@ -479,7 +560,7 @@ export class HudScene extends Phaser.Scene {
       if (!s.skill || !icon) return;
       const def = this.info.defs.skills[s.skill];
       const left = p.cooldowns[s.skill] ?? 0;
-      icon.setTint(p.mana < def.mana ? 0x5a6ea8 : 0xffffff);
+      icon.setTint((this.notReadyFlash[s.skill] ?? 0) > 0.35 ? 0xff7a6a : p.mana < def.mana ? 0x5a6ea8 : 0xffffff);
       if (left > 0) {
         // A shade that shrinks clockwise as the skill becomes ready.
         const f = left / def.cooldown;

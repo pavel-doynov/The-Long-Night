@@ -7,7 +7,11 @@
   },
   "tables": {
     "snowman": { "presentChance": 0.45, "coinChance": 0.7, "coins": [4, 11] },
-    "wolf": { "presentChance": 0.2, "coinChance": 0.4, "coins": [1, 6] }
+    "wolf": { "presentChance": 0.2, "coinChance": 0.4, "coins": [1, 6] },
+    "ghoul": { "presentChance": 0.22, "coinChance": 0.4, "coins": [2, 8] },
+    "caroler": { "presentChance": 0.35, "coinChance": 0.6, "coins": [4, 12] },
+    "imp": { "presentChance": 0.08, "coinChance": 0.3, "coins": [1, 5] },
+    "bishop": { "presentChance": 1, "coinChance": 1, "coins": [60, 110], "presents": 5, "atLeast": "rare", "othersAtLeast": "magic" }
   },
   "starter": ["gnarledBranch"],
   "rareNames": {
