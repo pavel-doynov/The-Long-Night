@@ -37,7 +37,7 @@ describe('Ice Shard', () => {
     world.enqueue({ type: 'attack', actorId: p.id, targetId: e.id });
     const hits = of(run(world, 0.8), 'hit');
     expect(hits).toHaveLength(1);
-    const [lo, hi] = COMBAT_DEFS.skills.iceShard.damage;
+    const [lo, hi] = COMBAT_DEFS.skills.iceShard.damage.map((v, i) => v + (i ? p.stats.weaponMax : p.stats.weaponMin));
     expect(hits[0].amount).toBeGreaterThanOrEqual(lo);
     expect(hits[0].amount).toBeLessThanOrEqual(hi);
     expect(e.hp).toBe(e.maxHp - hits[0].amount);

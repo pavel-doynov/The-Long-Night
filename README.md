@@ -17,6 +17,8 @@ npm run build      # typecheck + production build
 - **Left click on an enemy**: attack it with Ice Shard, walking into range first. Hold to keep attacking.
 - **Shift + left click**: attack toward the cursor without moving.
 - **Right click**: Frost Nova.
+- **Left click on a present or item**: open it, or pick it up. Walking over a present opens it too, and coins are gathered by walking over them.
+- **I**: open or close the bag (Esc closes it). Click or drag items to move them, right click to wear or take off, drop them outside the window to leave them on the ground.
 - **F3**: toggle the debug overlay (dev builds only).
 
 ## Layout
@@ -24,13 +26,14 @@ npm run build      # typecheck + production build
 ```
 src/
   sim/        deterministic simulation: World (fixed 60 Hz step, command queue), enemy AI,
-              movement, chill and freeze, seeded Rng
+              movement, chill and freeze, items, inventory, stats, seeded Rng
   systems/    pure logic: Grid, A* pathfinding, line of sight
   world/      map loading from data
-  data/       JSON: tiles, maps, skills, enemies, player stats
+  data/       JSON: tiles, maps, skills, enemies, player, items, affixes, loot
   render/     isometric math, canvas-drawn placeholder art, buildings, ground painter,
-              lighting, fog/snow, depth sorting, the witch, enemies and spell effects
+              lighting, fog/snow, depth sorting, the witch, enemies, loot and spell effects
   input/      turns mouse input into sim commands
+  ui/         inventory window, item tooltips
   scenes/     Phaser scenes (Boot, Overworld, Hud)
 tests/        Vitest unit tests for the pure modules
 ```

@@ -30,6 +30,28 @@ function frameKey(scene: Phaser.Scene, type: string, art: EnemyArt, yaw: number,
   return key;
 }
 
+/**
+ * Draws every frame of the given enemies ahead of time, a few per call, so meeting a new pack
+ * doesn't stall the game. Call it each frame until it returns true.
+ */
+export function createFrameWarmer(scene: Phaser.Scene, types: string[]): (budgetMs: number) => boolean {
+  const todo = (function* () {
+    for (const anim of ['move', 'idle', 'wind', 'strike'] as const) {
+      for (const type of types) {
+        const art = ENEMY_ART[type];
+        for (let f = 0; f < art.frames[anim]; f++) {
+          for (let y = 0; y < YAW_STEPS; y++) yield frameKey(scene, type, art, (y / YAW_STEPS) * Math.PI * 2, anim, f);
+        }
+      }
+    }
+  })();
+  return (budgetMs) => {
+    const start = performance.now();
+    while (performance.now() - start < budgetMs) if (todo.next().done) return true;
+    return false;
+  };
+}
+
 /** One enemy on screen. */
 export class EnemyView {
   readonly art: EnemyArt;

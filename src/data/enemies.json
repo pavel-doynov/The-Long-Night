@@ -1,6 +1,7 @@
 {
   "snowman": {
     "name": "Feral Snowman",
+    "level": 2,
     "hp": 60,
     "speed": 1.9,
     "radius": 0.42,
@@ -11,6 +12,7 @@
   },
   "wolf": {
     "name": "Frost Wolf",
+    "level": 2,
     "hp": 17,
     "speed": 3.9,
     "radius": 0.34,

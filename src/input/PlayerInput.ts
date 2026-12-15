@@ -1,7 +1,7 @@
 import Phaser from 'phaser';
 import { screenToWorld } from '../render/iso';
 import type { Actor } from '../sim/actor';
-import type { Command } from '../sim/world';
+import type { Command, Drop } from '../sim/world';
 
 /** How often a held mouse button repeats its order, in ms. */
 const HOLD_REISSUE_MS = 90;
@@ -11,6 +11,8 @@ const DEAD_ZONE = 0.35;
 export interface InputHooks {
   /** Enemy under a point on the ground layer (screen px with the camera's scroll added). */
   pickEnemy(sx: number, sy: number): Actor | null;
+  /** Present or item on the ground at a point. */
+  pickDrop(sx: number, sy: number): Drop | null;
   /** True over parts of the HUD, where clicks must not reach the world. */
   overHud(x: number, y: number): boolean;
   emit(cmd: Command): void;
@@ -20,12 +22,15 @@ export interface InputHooks {
 /**
  * Diablo-style controls.
  * Left on the ground walks there, left on an enemy attacks it; holding keeps going.
+ * Left on a present or item walks over to open it or pick it up.
  * Shift + left attacks on the spot. Right casts Frost Nova.
  * It never touches the simulation directly; it only emits commands.
  */
 export class PlayerInput {
   /** Enemy under the cursor, if any. */
   hovered: Actor | null = null;
+  /** Present or item under the cursor, if no enemy is. */
+  hoveredDrop: Drop | null = null;
   /** Enemy being attacked with the button held. */
   target: Actor | null = null;
   private mode: 'none' | 'move' | 'attack' | 'cast' = 'none';
@@ -54,7 +59,8 @@ export class PlayerInput {
     const over = this.hooks.overHud(p.x, p.y);
     const g = this.ground(p);
     this.hovered = over || this.player.dead ? null : this.hooks.pickEnemy(g.x, g.y);
-    this.scene.input.manager.canvas.style.cursor = this.hovered ? 'crosshair' : 'default';
+    this.hoveredDrop = over || this.player.dead || this.hovered ? null : this.hooks.pickDrop(g.x, g.y);
+    this.scene.input.manager.canvas.style.cursor = this.hovered ? 'crosshair' : this.hoveredDrop ? 'pointer' : 'default';
 
     if (this.mode !== 'none' && !p.leftButtonDown()) this.release();
     if (this.novaHeld && !p.rightButtonDown()) this.novaHeld = false;
@@ -88,6 +94,12 @@ export class PlayerInput {
     const g = this.ground(p);
     const enemy = this.hooks.pickEnemy(g.x, g.y);
     const shift = (p.event as MouseEvent).shiftKey;
+    const drop = enemy || shift ? null : this.hooks.pickDrop(g.x, g.y);
+    if (drop) {
+      // One click is enough; holding the button shouldn't send her walking off again.
+      this.hooks.emit({ type: 'interact', actorId: this.player.id, dropId: drop.id });
+      return;
+    }
     this.mode = shift ? 'cast' : enemy ? 'attack' : 'move';
     this.target = enemy;
     const w = this.issue(p, true);

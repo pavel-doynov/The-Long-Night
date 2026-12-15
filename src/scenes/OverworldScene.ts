@@ -4,15 +4,17 @@ import { PlayerInput } from '../input/PlayerInput';
 import { Atmosphere } from '../render/Atmosphere';
 import { lerpColor } from '../render/canvas';
 import { CombatFx } from '../render/CombatFx';
+import { Culler } from '../render/Culler';
 import { DepthSorter, Occluders } from '../render/DepthSorter';
-import { EnemyView } from '../render/EnemyView';
+import { DropView, stackLabels } from '../render/DropView';
+import { createFrameWarmer, EnemyView } from '../render/EnemyView';
 import { marginTreeAt, paintGround, VOID_COLOR } from '../render/GroundPainter';
 import { depthAt, worldToScreen } from '../render/iso';
 import { LightLayer, type Light } from '../render/LightLayer';
 import { buildStructureArt } from '../render/structures';
 import { LIGHT_HEIGHT, setAnchor, TREE_VARIANTS } from '../render/textures';
 import { WitchView } from '../render/WitchView';
-import { SIM_DT, World, type Actor, type SimEvent } from '../sim/world';
+import { SIM_DT, World, type Actor, type Drop, type SimEvent } from '../sim/world';
 import { loadMap, type LevelMap } from '../world/mapLoader';
 import type { HudData, HudScene } from './HudScene';
 
@@ -24,6 +26,10 @@ const FOREST_MARGIN = 8;
 const CAMERA_INSET = 7;
 /** Moonlight: what an unlit spot looks like. */
 const AMBIENT = 0x6573a0;
+/** Reach of the light she carries, px, before gear. */
+const PLAYER_LIGHT = 130;
+/** Time per frame spent preparing enemy art during the first seconds of play. */
+const WARM_BUDGET_MS = 1.5;
 
 const DEPTH = {
   ground: 0,
@@ -35,6 +41,7 @@ const DEPTH = {
   vignette: 930_000,
   bars: 940_000,
   text: 941_000,
+  labels: 939_000,
   debug: 10_000_000,
 };
 
@@ -47,9 +54,12 @@ export class OverworldScene extends Phaser.Scene {
   private fx!: CombatFx;
   private hud!: HudScene;
   private enemyViews = new Map<number, EnemyView>();
+  private dropViews = new Map<number, DropView>();
+  private warmFrames: ((budgetMs: number) => boolean) | null = null;
   private enemyBars!: Phaser.GameObjects.Graphics;
   private sorter!: DepthSorter;
   private occluders!: Occluders;
+  private culler!: Culler;
   private lighting!: LightLayer;
   private atmosphere!: Atmosphere;
   private playerLight!: Light;
@@ -62,8 +72,10 @@ export class OverworldScene extends Phaser.Scene {
   private camX = 0;
   private camY = 0;
   private lookX = 0;
+  private viewShift = 0;
   private lookY = 0;
   private debugText?: Phaser.GameObjects.Text;
+  private debugAt = 0;
 
   constructor() {
     super('Overworld');
@@ -73,6 +85,7 @@ export class OverworldScene extends Phaser.Scene {
     this.accumulator = 0;
     this.footprints = [];
     this.enemyViews = new Map();
+    this.dropViews = new Map();
     this.map = loadMap(VILLAGE_MAP, TILE_DEFS);
     this.world = new World(this.map.grid, VILLAGE_MAP.seed, { defs: COMBAT_DEFS, sight: this.map.sight });
     const [sx, sy] = this.map.markers.spawn;
@@ -97,6 +110,9 @@ export class OverworldScene extends Phaser.Scene {
     timed('props', () => this.buildTileProps());
     timed('margin', () => this.buildForestMargin());
     timed('decor', () => this.buildDecor());
+    // Everything placed so far is scenery that never moves.
+    this.culler = new Culler();
+    for (const o of this.children.list) if (o instanceof Phaser.GameObjects.Image && o.type === 'Image') this.culler.add(o);
     timed('player', () => this.buildPlayer());
     timed('atmosphere', () => (this.atmosphere = new Atmosphere(this, this.map.width, this.map.height, DEPTH)));
 
@@ -108,15 +124,23 @@ export class OverworldScene extends Phaser.Scene {
 
     const depthFor = (x: number, y: number) => this.sorter.depthFor(x, y);
     this.fx = new CombatFx(this, this.lighting, depthFor, DEPTH, DEPTH.fog - 2);
+    this.warmFrames = createFrameWarmer(this, [...new Set(this.map.spawns.map((s) => s.enemy))]);
     this.enemyBars = this.add.graphics().setDepth(DEPTH.bars);
 
-    const hudData: HudData = { player: this.player, defs: COMBAT_DEFS, focus: () => this.controls.target ?? this.controls.hovered };
+    const hudData: HudData = {
+      player: this.player,
+      defs: COMBAT_DEFS,
+      focus: () => this.controls.target ?? this.controls.hovered,
+      hoveredDrop: () => (this.controls.hoveredDrop?.kind === 'item' ? this.controls.hoveredDrop : null),
+      emit: (cmd) => this.world.enqueue(cmd),
+    };
     this.scene.launch('Hud', hudData);
     this.hud = this.scene.get('Hud') as HudScene;
     this.events.once('shutdown', () => this.scene.stop('Hud'));
 
     this.controls = new PlayerInput(this, this.player, {
       pickEnemy: (x, y) => this.pickEnemy(x, y),
+      pickDrop: (x, y) => this.pickDrop(x, y),
       overHud: (x, y) => this.scene.isActive('Hud') && this.hud.covers(x, y),
       emit: (cmd) => this.world.enqueue(cmd),
       onGroundClick: (x, y) => this.showClickMarker(x, y),
@@ -156,15 +180,21 @@ export class OverworldScene extends Phaser.Scene {
     this.witch.update(dt, s.x, s.y, depth, a.vel / a.speed, a.dirX, a.dirY, travelled);
     this.playerLight.x = x;
     this.playerLight.y = y;
+    this.playerLight.radius = PLAYER_LIGHT * (1 + a.stats.lightRadius / 100);
+    this.updateDrops(dt);
     this.updateEnemies(dt, alpha);
     this.fx.updateShards(this.world.projectiles, alpha);
 
     this.updateCamera(dt, x, y);
+    const cam = this.cameras.main;
+    this.culler.update(cam.scrollX, cam.scrollY, cam.width, cam.height);
     this.occluders.update(new Phaser.Geom.Rectangle(s.x - 12, s.y - 78, 24, 74), depth, dt);
     this.atmosphere.update(dt, s.x, s.y - 40);
     this.lighting.render(time);
 
-    if (this.debugText?.visible) {
+    // A few times a second is plenty, and redrawing text is slow.
+    if (this.debugText?.visible && time - this.debugAt > 200) {
+      this.debugAt = time;
       const p = this.controls.pointerWorld(this.input.activePointer);
       this.debugText.setText(
         `fps ${this.game.loop.actualFps.toFixed(0)}  tick ${this.world.tick}  objects ${this.children.length}\n` +
@@ -189,8 +219,9 @@ export class OverworldScene extends Phaser.Scene {
     const k = 1 - Math.exp(-dt * 5);
     this.camX += (t.x - this.camX) * k;
     this.camY += (t.y - this.camY) * k;
+    this.viewShift += (this.hud.viewShift - this.viewShift) * (1 - Math.exp(-dt * 9));
     const shake = this.fx.shakeOffset(dt);
-    this.cameras.main.centerOn(this.camX + shake.x, this.camY - 30 + shake.y);
+    this.cameras.main.centerOn(this.camX + this.viewShift + shake.x, this.camY - 30 + shake.y);
   }
 
   /** Turn what happened in the simulation into things to see. */
@@ -199,7 +230,7 @@ export class OverworldScene extends Phaser.Scene {
     switch (e.type) {
       case 'castStart': {
         const def = COMBAT_DEFS.skills[e.skill];
-        this.witch.cast(def.kind === 'nova' ? 'raise' : 'thrust', def.windup, def.duration);
+        this.witch.cast(def.kind === 'nova' ? 'raise' : 'thrust', def.windup / e.speed, def.duration / e.speed);
         break;
       }
       case 'shardHit':
@@ -253,12 +284,28 @@ export class OverworldScene extends Phaser.Scene {
       case 'noMana':
         this.hud.onNoMana();
         break;
-      case 'alert':
+      case 'unwrapped':
+        this.fx.unwrap(e.x, e.y, e.rarity);
         break;
+      case 'coins': {
+        const s = worldToScreen(e.x, e.y);
+        this.fx.label(s.x, s.y - 26, `+${e.amount}`, '#ffd877', 16);
+        break;
+      }
+      case 'pickup':
+        this.hud.onPickup(e.item);
+        break;
+      case 'bagFull':
+        this.hud.say('Your bag is full', '#ff9a8a');
+        break;
+      case 'alert':
+      case 'unwrapStart':
+        break; // sounds, in M1.7
     }
   }
 
   private updateEnemies(dt: number, alpha: number): void {
+    if (this.warmFrames?.(WARM_BUDGET_MS)) this.warmFrames = null;
     const bars = this.enemyBars.clear();
     for (const a of this.world.actors.values()) {
       if (a.kind !== 'enemy') continue;
@@ -276,6 +323,30 @@ export class OverworldScene extends Phaser.Scene {
       bars.fillStyle(0x080b14, 0.85).fillRect(x - 1, y - 1, w + 2, 6);
       bars.fillStyle(a.frozen > 0 ? 0x5fb4f2 : a.chill > 0 ? 0x7d6fd0 : 0xc9343a, 1).fillRect(x, y, (w * a.hp) / a.maxHp, 4);
     }
+  }
+
+  private updateDrops(dt: number): void {
+    const { drops } = this.world;
+    for (const d of drops.values()) {
+      let view = this.dropViews.get(d.id);
+      if (!view) {
+        view = new DropView(this, d, COMBAT_DEFS.loot, this.lighting, DEPTH.labels);
+        this.dropViews.set(d.id, view);
+      }
+      view.update(dt, this.controls.hoveredDrop === d, (x, y) => this.sorter.depthFor(x, y));
+    }
+    for (const [id, view] of this.dropViews) {
+      if (drops.has(id)) continue;
+      view.destroy();
+      this.dropViews.delete(id);
+    }
+    stackLabels([...this.dropViews.values()].map((v) => v.label));
+  }
+
+  private pickDrop(sx: number, sy: number): Drop | null {
+    let best: DropView | null = null;
+    for (const v of this.dropViews.values()) if (v.contains(sx, sy) && (!best || v.y > best.y)) best = v;
+    return best?.drop ?? null;
   }
 
   private pickEnemy(sx: number, sy: number): Actor | null {
@@ -472,7 +543,7 @@ export class OverworldScene extends Phaser.Scene {
     const c = worldToScreen(this.player.x, this.player.y);
     this.witch = new WitchView(this, c.x, c.y);
     this.witch.onStep = (side) => this.footstep(side);
-    this.playerLight = this.lighting.add({ x: this.player.x, y: this.player.y, z: 40, color: 0xb4d2ff, radius: 130, intensity: 0.6 }, true);
+    this.playerLight = this.lighting.add({ x: this.player.x, y: this.player.y, z: 40, color: 0xb4d2ff, radius: PLAYER_LIGHT, intensity: 0.6 }, true);
 
     for (let i = 0; i < 90; i++) {
       this.footprints.push(this.add.image(0, 0, 'footprint').setTint(0x56627e).setAlpha(0).setDepth(DEPTH.footprint));

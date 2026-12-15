@@ -44,11 +44,15 @@ export class Atmosphere {
   update(dt: number, focusX: number, focusY: number): void {
     this.snow.update(dt);
     const b = this.bounds;
+    const view = this.scene.cameras.main.worldView;
     for (const f of this.fog) {
       f.x -= (f.getData('speed') as number) * dt;
       f.y += (f.getData('speed') as number) * 0.25 * dt;
       if (f.x < b.x - 400) f.x = b.right + 300;
       if (f.y > b.bottom + 200) f.y = b.y - 200;
+      const inView = f.x + f.displayWidth / 2 > view.x && f.x - f.displayWidth / 2 < view.right && f.y + f.displayHeight / 2 > view.y && f.y - f.displayHeight / 2 < view.bottom;
+      f.setVisible(inView);
+      if (!inView) continue;
       // Distance measured in a squashed space, matching the fog's wide elliptical shape.
       const d = Math.hypot((f.x - focusX) / f.scaleX, ((f.y - focusY) / f.scaleY) * 2);
       const clear = Phaser.Math.SmoothStep(d, 60, 260);

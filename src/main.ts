@@ -14,7 +14,8 @@ const game = new Phaser.Game({
   },
   // Right click is a skill (Frost Nova), so keep the browser menu out of the way.
   disableContextMenu: true,
-  render: { antialias: true },
+  // On laptops with two graphics chips, ask for the fast one.
+  render: { antialias: true, powerPreference: 'high-performance' },
   scene: [BootScene, OverworldScene, HudScene],
 });
 

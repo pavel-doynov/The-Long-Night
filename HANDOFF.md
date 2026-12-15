@@ -232,6 +232,13 @@ A small piece of Region 1 that feels like Diablo.
 | 2026-12-15 | Chill stacks slow enemies; 6 stacks freeze them for 1.6 s (shard = 1, nova = 3). Built in M1.2 because the nova needs it; Shatter in M1.7 builds on it | Section 3 |
 | 2026-12-15 | Wiped-out packs return after 75 s once the player is far away | Keeps the village worth fighting in and lets loot be tested |
 | 2026-12-15 | Health and mana orbs and the skill bar (part of M1.4) were built with M1.2. Warmth bar and gold counter come with their systems | Combat can't be judged without them |
+| 2026-12-15 | Presents open when clicked or walked over; the item then lies on the ground until it's clicked. Coins are gathered by walking over them | Section 4, with picking up kept deliberate so the bag doesn't fill with junk |
+| 2026-12-15 | Items, affixes, legendaries, rarity weights and drop tables are data (`items.json`, `affixes.json`, `loot.json`). A legendary's effect is carried by a stat (extra shards, pierce, ...) | New loot needs no code unless it needs a new stat |
+| 2026-12-15 | Loot has its own random stream, apart from combat | What drops never changes how a fight plays out |
+| 2026-12-15 | A run of kills without a present makes the next one likelier, and the first kill of a game is certain to drop one | No long dry spells |
+| 2026-12-15 | Armor lets through 60 / (60 + armor) of a hit; changing gear keeps the same share of health and mana | Never reaches immunity; swapping gear can't heal |
+| 2026-12-15 | The warmth-retention affix waits for M1.5 and ornament sockets for M3 | They'd do nothing yet |
+| 2026-12-15 | Performance is checked in Firefox as well as Chrome. Draw to render textures in one batch, round screen sizes to whole px, only restyle text when it changes, switch off scenery outside the view | Firefox ran at 17-60 fps: each light was drawn separately and the light surface was rebuilt every frame on scaled displays |
 | 2026-12-14 | **Claude does not commit.** The user makes every commit. This replaces "commit at the end of each sub-milestone" in section 9 | Keeps the GitHub contributors list clean |
 
 ## 11. Open questions for the user

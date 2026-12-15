@@ -32,8 +32,13 @@ export class LightLayer {
     this.rt = this.createTexture();
   }
 
+  /** Screen size in whole px, rounded up. Scaled displays report fractions like 865.33. */
+  private size(): { width: number; height: number } {
+    return { width: Math.ceil(this.scene.scale.width), height: Math.ceil(this.scene.scale.height) };
+  }
+
   private createTexture(): Phaser.GameObjects.RenderTexture {
-    const { width, height } = this.scene.scale;
+    const { width, height } = this.size();
     return this.scene.add
       .renderTexture(0, 0, width, height)
       .setOrigin(0, 0)
@@ -58,7 +63,7 @@ export class LightLayer {
   render(time: number): void {
     // Recreate rather than rt.resize(): in Phaser 3.90 that updates the reported size but not
     // the GPU buffer, which leaves part of the screen unlit. Sizes are rounded up to even.
-    const { width, height } = this.scene.scale;
+    const { width, height } = this.size();
     const stale = (have: number, want: number) => have < want || have - want > 1;
     if (stale(this.rt.width, width) || stale(this.rt.height, height)) {
       this.rt.destroy();
@@ -69,6 +74,9 @@ export class LightLayer {
     const t = time / 1000;
     this.rt.clear();
     this.rt.fill(this.ambient, 1);
+    // One batch for all lights. Stamping them one at a time restarts drawing for each, which
+    // cost Firefox nearly 50 ms a frame.
+    this.rt.beginDraw();
     for (const l of this.lights) {
       const p = worldToScreen(l.x, l.y);
       const sx = p.x;
@@ -86,7 +94,9 @@ export class LightLayer {
         tint: l.color,
         alpha: k,
         scale: (r * 2 * cam.zoom) / 256,
+        skipBatch: true,
       });
     }
+    this.rt.endDraw();
   }
 }

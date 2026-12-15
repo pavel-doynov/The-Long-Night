@@ -1,5 +1,7 @@
 import type { Vec2 } from '../systems/pathfinding';
 import type { SkillId } from './defs';
+import type { Inventory } from './inventory';
+import { emptyStats, type Stats } from './stats';
 
 export interface CastState {
   skill: SkillId;
@@ -77,7 +79,12 @@ export interface Actor {
   cast: CastState | null;
   /** Enemy the player has been told to attack, until one shot is fired. */
   attackTarget: number | null;
+  /** Something on the ground the player is walking over to open or pick up. */
+  interactTarget: number | null;
   ai: AiState | null;
+  inventory: Inventory | null;
+  /** Totals from everything worn. */
+  stats: Stats;
 }
 
 type Required = Pick<Actor, 'id' | 'kind' | 'type' | 'name' | 'x' | 'y' | 'radius' | 'speed' | 'hp'>;
@@ -108,7 +115,10 @@ export function createActor(init: Required & Partial<Actor>): Actor {
     cooldowns: {},
     cast: null,
     attackTarget: null,
+    interactTarget: null,
     ai: null,
+    inventory: null,
+    stats: emptyStats(),
     ...init,
   };
 }

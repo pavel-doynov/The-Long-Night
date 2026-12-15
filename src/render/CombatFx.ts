@@ -1,6 +1,8 @@
 import Phaser from 'phaser';
+import type { Rarity } from '../sim/items';
 import type { Projectile } from '../sim/world';
 import { TILE_H, TILE_W, worldToScreen } from './iso';
+import { SCRAP_TINTS } from './itemArt';
 import type { Light, LightLayer } from './LightLayer';
 
 /** Height above the ground (px) that shards fly at. */
@@ -26,6 +28,7 @@ export class CombatFx {
   private readonly chips: Phaser.GameObjects.Particles.ParticleEmitter;
   private readonly sparkle: Phaser.GameObjects.Particles.ParticleEmitter;
   private readonly chunks: Phaser.GameObjects.Particles.ParticleEmitter;
+  private readonly scraps: Record<Rarity, Phaser.GameObjects.Particles.ParticleEmitter>;
   private trauma = 0;
   private shakeTime = 0;
 
@@ -69,6 +72,32 @@ export class CombatFx {
         alpha: { start: 1, end: 0.1 },
       })
       .setDepth(airDepth);
+    const paper = (rarity: Rarity) =>
+      scene.add
+        .particles(0, 0, 'scrap', {
+          emitting: false,
+          lifespan: { min: 600, max: 1200 },
+          speed: { min: 50, max: 170 },
+          angle: { min: 205, max: 335 },
+          gravityY: 260,
+          rotate: { min: 0, max: 360 },
+          scale: { start: 1.1, end: 0.6 },
+          alpha: { start: 1, end: 0 },
+          tint: SCRAP_TINTS[rarity],
+        })
+        .setDepth(airDepth);
+    this.scraps = { common: paper('common'), magic: paper('magic'), rare: paper('rare'), legendary: paper('legendary') };
+  }
+
+  /** Wrapping paper flies off. Better finds make more of a show. */
+  unwrap(x: number, y: number, rarity: Rarity): void {
+    const s = worldToScreen(x, y);
+    const great = rarity === 'rare' || rarity === 'legendary';
+    this.scraps[rarity].explode(great ? 34 : 18, s.x, s.y - 14);
+    this.sparkle.explode(great ? 26 : 8, s.x, s.y - 16);
+    if (!great) return;
+    this.flash(x, y, 16, rarity === 'rare' ? 0xffe9a8 : 0xffb868, 260, 1, 700);
+    this.shake(0.25);
   }
 
   // -- Ice Shard --------------------------------------------------------------------------------

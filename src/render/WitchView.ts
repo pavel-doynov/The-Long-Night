@@ -5,6 +5,13 @@ import { drawWitch, WITCH_FOOT_X, WITCH_FOOT_Y, WITCH_H, WITCH_W, type WitchPose
 const STRIDE = 1.3;
 /** The canvas is drawn larger than it's shown, to keep edges crisp between pixels. */
 const RES = 2;
+/**
+ * Seconds between redraws while she moves, and while she stands. Drawing her is the most
+ * expensive part of a frame, and fast screens would do it far more often than anyone can see.
+ * Her position still updates every frame.
+ */
+const REDRAW_MOVING = 1 / 75;
+const REDRAW_IDLE = 1 / 40;
 
 let nextId = 0;
 
@@ -36,6 +43,8 @@ export class WitchView {
     thrust: 0,
     raise: 0,
   };
+  private sinceDrawn = Infinity;
+  private crystal = { x: 0, y: 0 };
   private castKind: 'thrust' | 'raise' = 'thrust';
   private castTime = -1;
   private castWindup = 0.1;
@@ -118,12 +127,13 @@ export class WitchView {
     p.lean += (Math.cos(p.bodyYaw) * 0.07 * p.walk - p.lean) * k(9);
     p.hatTilt += (-p.lean * 0.9 + Math.sin(p.phase * 2) * 0.03 * p.walk - p.hatTilt) * k(7);
 
-    const ctx = this.texture.getContext();
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.clearRect(0, 0, this.texture.width, this.texture.height);
-    ctx.setTransform(RES, 0, 0, RES, WITCH_FOOT_X * RES, WITCH_FOOT_Y * RES);
-    const crystal = drawWitch(ctx, p);
-    this.texture.refresh();
+    this.sinceDrawn += dt;
+    const busy = p.walk > 0.02 || casting;
+    if (this.sinceDrawn >= (busy ? REDRAW_MOVING : REDRAW_IDLE)) {
+      this.sinceDrawn = 0;
+      this.redraw();
+    }
+    const { crystal } = this;
 
     // Dead, she topples sideways into the snow.
     this.fallen = this.dead ? Math.min(1, this.fallen + dt * 2.6) : 0;
@@ -139,6 +149,15 @@ export class WitchView {
       .setDepth(depth + 0.003)
       .setScale(0.2 + (p.thrust + p.raise) * 0.25)
       .setAlpha(this.dead ? 0 : 0.75 + Math.sin(p.time * 3.1) * 0.15);
+  }
+
+  private redraw(): void {
+    const ctx = this.texture.getContext();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, this.texture.width, this.texture.height);
+    ctx.setTransform(RES, 0, 0, RES, WITCH_FOOT_X * RES, WITCH_FOOT_Y * RES);
+    this.crystal = drawWitch(ctx, this.pose);
+    this.texture.refresh();
   }
 
   private animateCast(dt: number): void {

@@ -1,0 +1,26 @@
+{
+  "gnarledBranch": { "name": "Gnarled Branch", "type": "weapon", "level": 1, "size": [1, 3], "damage": [1, 2], "weight": 60 },
+  "candyCaneStaff": { "name": "Candy-Cane Staff", "type": "weapon", "level": 1, "size": [1, 3], "damage": [2, 4], "weight": 100 },
+  "icicleRod": { "name": "Icicle Rod", "type": "weapon", "level": 2, "size": [1, 3], "damage": [3, 6], "weight": 80 },
+  "yuleScepter": { "name": "Yule Scepter", "type": "weapon", "level": 4, "size": [1, 3], "damage": [5, 9], "weight": 60 },
+
+  "woolCap": { "name": "Wool Cap", "type": "helm", "level": 1, "size": [2, 2], "armor": [2, 4], "weight": 100 },
+  "pointedHat": { "name": "Pointed Hat", "type": "helm", "level": 2, "size": [2, 2], "armor": [4, 7], "weight": 80 },
+  "antleredHood": { "name": "Antlered Hood", "type": "helm", "level": 4, "size": [2, 2], "armor": [7, 11], "weight": 60 },
+
+  "patchedRobe": { "name": "Patched Robe", "type": "chest", "level": 1, "size": [2, 3], "armor": [4, 8], "weight": 100 },
+  "quiltedCoat": { "name": "Quilted Coat", "type": "chest", "level": 2, "size": [2, 3], "armor": [8, 13], "weight": 80 },
+  "sleighCoat": { "name": "Sleigh-Leather Coat", "type": "chest", "level": 4, "size": [2, 3], "armor": [13, 19], "weight": 60 },
+
+  "knittedMittens": { "name": "Knitted Mittens", "type": "gloves", "level": 1, "size": [2, 2], "armor": [1, 3], "weight": 100 },
+  "leatherGloves": { "name": "Leather Gloves", "type": "gloves", "level": 3, "size": [2, 2], "armor": [3, 6], "weight": 70 },
+
+  "feltBoots": { "name": "Felt Boots", "type": "boots", "level": 1, "size": [2, 2], "armor": [1, 3], "weight": 100 },
+  "furBoots": { "name": "Fur Boots", "type": "boots", "level": 3, "size": [2, 2], "armor": [3, 6], "weight": 70 },
+
+  "tinBell": { "name": "Tin Bell", "type": "amulet", "level": 1, "size": [1, 1], "implicit": { "stat": "maxMana", "range": [4, 8] }, "weight": 50 },
+  "glassPendant": { "name": "Glass Pendant", "type": "amulet", "level": 2, "size": [1, 1], "implicit": { "stat": "lightRadius", "range": [8, 15] }, "weight": 40 },
+
+  "copperBand": { "name": "Copper Band", "type": "ring", "level": 1, "size": [1, 1], "implicit": { "stat": "maxHp", "range": [3, 7] }, "weight": 55 },
+  "silverBand": { "name": "Silver Band", "type": "ring", "level": 2, "size": [1, 1], "implicit": { "stat": "coldDamage", "range": [1, 1] }, "weight": 45 }
+}

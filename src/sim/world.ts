@@ -3,8 +3,11 @@ import { hasLineOfSight, nearestWalkable, planPath } from '../systems/pathfindin
 import { createActor, type Actor } from './actor';
 import { alertGroup, sendHome, think } from './ai';
 import type { CombatDefs, SkillDef, SkillId, SpawnGroup } from './defs';
+import { addToBag, createInventory, defaultSlot, findItem, moveItem, SLOT_IDS, type Destination, type Inventory, type SlotId } from './inventory';
+import { plainItem, rollItem, rollRarity, type Item, type Rarity } from './items';
 import { face, followPath, halt, separate, tickKnockback } from './movement';
 import { Rng } from './rng';
+import { armorFactor, sumStats } from './stats';
 import { applyChill, tickStatus } from './status';
 
 export type { Actor } from './actor';
@@ -19,6 +22,22 @@ const APPROACH_REPATH_TICKS = 9;
 /** Share of a shard's reach at which she stops walking and throws. */
 const COMFORT_RANGE = 0.85;
 
+/** How close she has to be to open a present or pick something up. */
+const REACH = 0.95;
+/** Presents open by themselves when walked over; coins are gathered from a little further. */
+const WALK_OVER = 0.6;
+const COIN_REACH = 1.1;
+/** Fresh drops can't be touched until they've landed. */
+const LAND_SECONDS = 0.45;
+export const UNWRAP_SECONDS = 0.5;
+/** Every kill without a present makes the next one this much likelier. */
+const PITY_PER_MISS = 0.3;
+/** The first kill of a game counts as this many misses, so there's something to unwrap early on. */
+const OPENING_PITY = 9;
+/** Angle between the shards of a multi-shard throw, and the damage the extra ones deal. */
+const SHARD_SPREAD = 0.2;
+const EXTRA_SHARD_POWER = 0.5;
+
 /**
  * Everything that changes the simulation comes in as a command. Input code (or, later,
  * a network peer) produces commands; only World.step applies them. This keeps the sim
@@ -32,11 +51,19 @@ export type Command =
   /** Use a skill toward a point, standing still. */
   | { type: 'cast'; actorId: number; skill: SkillId; x: number; y: number }
   /** Rise at the last lantern after dying. */
-  | { type: 'respawn'; actorId: number };
+  | { type: 'respawn'; actorId: number }
+  /** Walk to something on the ground, then open it or pick it up. */
+  | { type: 'interact'; actorId: number; dropId: number }
+  /** Move an owned item within the bag, onto the body, or out onto the ground. */
+  | { type: 'moveItem'; actorId: number; itemId: number; to: Destination }
+  /** Wear an item from the bag in its natural slot. */
+  | { type: 'equip'; actorId: number; itemId: number }
+  /** Take an item off and put it in the bag. */
+  | { type: 'unequip'; actorId: number; slot: SlotId };
 
 /** What happened during a step, for graphics and sound. The sim never reads these back. */
 export type SimEvent =
-  | { type: 'castStart'; actorId: number; skill: SkillId }
+  | { type: 'castStart'; actorId: number; skill: SkillId; speed: number }
   | { type: 'shardHit'; x: number; y: number; dirX: number; dirY: number }
   | { type: 'nova'; x: number; y: number; range: number; speed: number }
   | { type: 'hit'; actorId: number; amount: number; x: number; y: number }
@@ -46,10 +73,34 @@ export type SimEvent =
   | { type: 'windup'; actorId: number; seconds: number }
   | { type: 'strike'; actorId: number }
   | { type: 'noMana'; actorId: number }
+  | { type: 'unwrapStart'; dropId: number }
+  | { type: 'unwrapped'; dropId: number; rarity: Rarity; x: number; y: number }
+  | { type: 'coins'; actorId: number; amount: number; x: number; y: number }
+  | { type: 'pickup'; actorId: number; item: Item }
+  | { type: 'bagFull'; actorId: number }
   | { type: 'respawn'; actorId: number };
+
+/** Something lying on the ground: coins, a wrapped present, or an item. */
+export interface Drop {
+  id: number;
+  kind: 'coins' | 'present' | 'item';
+  x: number;
+  y: number;
+  /** Where it was thrown from, for the landing animation. */
+  fromX: number;
+  fromY: number;
+  age: number;
+  /** Coins only. */
+  amount: number;
+  /** Presents and items. */
+  item: Item | null;
+  /** Presents being opened: seconds left. */
+  opening: number | null;
+}
 
 export interface Projectile {
   id: number;
+  ownerId: number;
   skill: SkillId;
   x: number;
   y: number;
@@ -59,9 +110,15 @@ export interface Projectile {
   dirY: number;
   /** Tiles left to fly. */
   left: number;
+  /** Share of full damage it deals. */
+  power: number;
+  /** Enemies it can still pass through. */
+  pierce: number;
+  hit: Set<number>;
 }
 
 interface NovaRing {
+  ownerId: number;
   skill: SkillId;
   x: number;
   y: number;
@@ -83,10 +140,16 @@ export interface WorldOptions {
   sight?: Grid;
 }
 
+/** How fast an actor casts: 1 is normal. */
+function castSpeed(a: Actor): number {
+  return 1 + a.stats.attackSpeed / 100;
+}
+
 export class World {
   tick = 0;
   readonly actors = new Map<number, Actor>();
   readonly projectiles = new Map<number, Projectile>();
+  readonly drops = new Map<number, Drop>();
   readonly rng: Rng;
   readonly defs: CombatDefs;
   readonly sight: Grid;
@@ -97,6 +160,9 @@ export class World {
   private events: SimEvent[] = [];
   private novas: NovaRing[] = [];
   private readonly packs: Pack[] = [];
+  /** Loot has its own dice, so what drops never changes how a fight plays out. */
+  private readonly lootRng: Rng;
+  private missedPresents = OPENING_PITY;
 
   constructor(
     readonly grid: Grid,
@@ -104,6 +170,7 @@ export class World {
     options: WorldOptions,
   ) {
     this.rng = new Rng(seed);
+    this.lootRng = new Rng(seed ^ 0x9e3779b9);
     this.defs = options.defs;
     this.sight = options.sight ?? grid;
   }
@@ -122,8 +189,16 @@ export class World {
       hp: d.hp,
       mana: d.mana,
       maxMana: d.mana,
+      inventory: createInventory(),
     });
     this.actors.set(actor.id, actor);
+    for (const base of this.defs.loot.starter) {
+      const item = plainItem(this.lootRng, this.defs.loot, base, { id: this.nextId++, level: 1 });
+      actor.inventory!.equipment[defaultSlot(actor.inventory!, item.type)] = item;
+    }
+    this.refreshStats(actor);
+    actor.hp = actor.maxHp;
+    actor.mana = actor.maxMana;
     this.respawnPoint = { x, y };
     return actor;
   }
@@ -223,6 +298,7 @@ export class World {
     separate(this.grid, actors);
     this.stepProjectiles(dt);
     this.stepNovas(dt);
+    this.stepDrops(dt);
     this.stepPacks(dt);
     this.tick++;
   }
@@ -230,6 +306,7 @@ export class World {
   /** Hurt an actor. Returns the damage dealt. */
   damage(target: Actor, amount: number, opts: { chill?: number; knockback?: number; fromX: number; fromY: number }): number {
     if (target.dead || target.guard > 0) return 0;
+    if (target.stats.armor > 0) amount = Math.max(1, Math.round(amount * armorFactor(target.stats.armor)));
     target.hp = Math.max(0, target.hp - amount);
     target.sinceHurt = 0;
     const d = Math.hypot(target.x - opts.fromX, target.y - opts.fromY);
@@ -253,13 +330,146 @@ export class World {
     a.deadTime = 0;
     a.cast = null;
     a.attackTarget = null;
+    a.interactTarget = null;
     halt(a);
     this.emit({ type: 'death', actorId: a.id, kind: a.kind, x: a.x, y: a.y });
     if (a.kind === 'enemy') {
       this.actors.delete(a.id);
       const pack = this.packs.find((p) => p.group === a.ai!.group);
       if (pack) pack.alive--;
+      this.dropLoot(a);
     }
+  }
+
+  // -- Loot -------------------------------------------------------------------------------------
+
+  private dropLoot(a: Actor): void {
+    const table = this.defs.loot.tables[a.type];
+    if (!table) return;
+    const rng = this.lootRng;
+    if (rng.chance(table.coinChance)) {
+      this.addDrop(a.x, a.y, { kind: 'coins', amount: rng.int(table.coins[0], table.coins[1]) });
+    }
+    if (rng.chance(table.presentChance * (1 + this.missedPresents * PITY_PER_MISS))) {
+      this.missedPresents = 0;
+      this.dropPresent(a.x, a.y, this.defs.enemies[a.type].level);
+    } else {
+      this.missedPresents++;
+    }
+  }
+
+  /** Drop a wrapped present. Bosses and chests can ask for at least a certain rarity. */
+  dropPresent(x: number, y: number, level: number, atLeast: Rarity = 'common'): Drop {
+    const rarity = rollRarity(this.lootRng, this.defs.loot, atLeast);
+    const item = rollItem(this.lootRng, this.defs.loot, { id: this.nextId++, level, rarity });
+    return this.addDrop(x, y, { kind: 'present', item });
+  }
+
+  /** Throw something onto a clear spot near (x, y). */
+  private addDrop(x: number, y: number, what: Pick<Drop, 'kind'> & Partial<Drop>): Drop {
+    const spot = { x, y };
+    for (let i = 0; i < 12; i++) {
+      const angle = this.lootRng.range(0, Math.PI * 2);
+      const r = this.lootRng.range(0.45, 1.15);
+      const to = { x: x + Math.cos(angle) * r, y: y + Math.sin(angle) * r };
+      const crowded = [...this.drops.values()].some((d) => Math.hypot(d.x - to.x, d.y - to.y) < 0.5);
+      if (crowded || !hasLineOfSight(this.grid, spot, to, 0.2)) continue;
+      spot.x = to.x;
+      spot.y = to.y;
+      break;
+    }
+    const drop: Drop = { id: this.nextId++, x: spot.x, y: spot.y, fromX: x, fromY: y, age: 0, amount: 0, item: null, opening: null, ...what };
+    this.drops.set(drop.id, drop);
+    return drop;
+  }
+
+  private stepDrops(dt: number): void {
+    const players = [...this.actors.values()].filter((a) => a.kind === 'player' && !a.dead);
+    for (const d of [...this.drops.values()]) {
+      d.age += dt;
+      if (d.opening !== null) {
+        d.opening -= dt;
+        if (d.opening <= 0) {
+          d.opening = null;
+          d.kind = 'item';
+          this.emit({ type: 'unwrapped', dropId: d.id, rarity: d.item!.rarity, x: d.x, y: d.y });
+        }
+        continue;
+      }
+      if (d.age < LAND_SECONDS || d.kind === 'item') continue;
+      for (const p of players) {
+        const dist = Math.hypot(p.x - d.x, p.y - d.y);
+        if (d.kind === 'coins' && dist < COIN_REACH) {
+          const amount = Math.round(d.amount * (1 + p.stats.coinFind / 100));
+          p.inventory!.coins += amount;
+          p.inventory!.version++;
+          this.drops.delete(d.id);
+          this.emit({ type: 'coins', actorId: p.id, amount, x: d.x, y: d.y });
+          break;
+        }
+        if (d.kind === 'present' && dist < WALK_OVER) {
+          this.unwrap(d);
+          break;
+        }
+      }
+    }
+  }
+
+  private unwrap(d: Drop): void {
+    d.opening = UNWRAP_SECONDS;
+    this.emit({ type: 'unwrapStart', dropId: d.id });
+  }
+
+  /** Walk to the chosen drop, then open it or pick it up. */
+  private reachFor(a: Actor, dropId: number): void {
+    const d = this.drops.get(dropId);
+    if (!d || d.opening !== null) {
+      a.interactTarget = null;
+      return;
+    }
+    if (Math.hypot(d.x - a.x, d.y - a.y) > REACH) {
+      if (a.path.length === 0) {
+        a.path = planPath(this.grid, a, d, a.radius);
+        if (a.path.length === 0) a.interactTarget = null;
+      }
+      return;
+    }
+    if (d.age < LAND_SECONDS) return;
+    a.interactTarget = null;
+    // Coins are gathered by walking over them.
+    if (d.kind === 'coins') return;
+    halt(a);
+    face(a, d.x, d.y);
+    if (d.kind === 'present') this.unwrap(d);
+    else if (addToBag(a.inventory!, d.item!)) {
+      this.drops.delete(d.id);
+      this.emit({ type: 'pickup', actorId: a.id, item: d.item! });
+    } else this.emit({ type: 'bagFull', actorId: a.id });
+  }
+
+  /** Recalculate everything that depends on worn items. */
+  private refreshStats(a: Actor): void {
+    const d = this.defs.player;
+    const worn = a.inventory!.equipment;
+    a.stats = sumStats(SLOT_IDS.map((s) => worn[s]));
+    // Keep the same share of health and mana, so swapping gear can't be used to heal.
+    const hp = a.hp / a.maxHp;
+    const mana = a.mana / a.maxMana;
+    a.maxHp = d.hp + a.stats.maxHp;
+    a.maxMana = d.mana + a.stats.maxMana;
+    a.hp = a.maxHp * hp;
+    a.mana = a.maxMana * mana;
+    a.speed = d.speed * (1 + a.stats.moveSpeed / 100);
+  }
+
+  private rearrange(a: Actor, inv: Inventory, itemId: number, to: Destination): void {
+    const result = moveItem(inv, itemId, to);
+    if (!result.ok) return;
+    if (result.dropped) {
+      const d = this.addDrop(a.x, a.y, { kind: 'item', item: result.dropped });
+      d.age = 0;
+    }
+    this.refreshStats(a);
   }
 
   private apply(cmd: Command): void {
@@ -271,17 +481,40 @@ export class World {
     }
     switch (cmd.type) {
       case 'moveTo':
-        a.attackTarget = null;
+        a.attackTarget = a.interactTarget = null;
         a.path = planPath(this.grid, a, { x: cmd.x, y: cmd.y }, a.radius);
         break;
       case 'stop':
-        a.attackTarget = null;
+        a.attackTarget = a.interactTarget = null;
         a.path = [];
         break;
       case 'attack':
         if (a.attackTarget !== cmd.targetId) a.path = [];
         a.attackTarget = cmd.targetId;
+        a.interactTarget = null;
         break;
+      case 'interact':
+        if (a.interactTarget !== cmd.dropId) a.path = [];
+        a.interactTarget = cmd.dropId;
+        a.attackTarget = null;
+        break;
+      case 'moveItem':
+        if (a.inventory) this.rearrange(a, a.inventory, cmd.itemId, cmd.to);
+        break;
+      case 'equip': {
+        const found = a.inventory && findItem(a.inventory, cmd.itemId);
+        if (found) this.rearrange(a, a.inventory!, cmd.itemId, { kind: 'slot', slot: defaultSlot(a.inventory!, found.item.type) });
+        break;
+      }
+      case 'unequip': {
+        const item = a.inventory?.equipment[cmd.slot];
+        if (!item) break;
+        if (addToBag(a.inventory!, item)) {
+          delete a.inventory!.equipment[cmd.slot];
+          this.refreshStats(a);
+        } else this.emit({ type: 'bagFull', actorId: a.id });
+        break;
+      }
       case 'cast':
         this.startCast(a, cmd.skill, cmd.x, cmd.y);
         break;
@@ -299,25 +532,25 @@ export class World {
       return false;
     }
     a.mana -= def.mana;
-    a.cooldowns[skill] = def.cooldown;
+    a.cooldowns[skill] = def.cooldown * (def.kind === 'nova' ? 1 - Math.min(75, a.stats.novaCooldown) / 100 : 1);
     a.cast = { skill, x, y, time: 0, fired: false };
     a.path = [];
-    a.attackTarget = null;
+    a.attackTarget = a.interactTarget = null;
     if (def.kind === 'projectile') face(a, x, y);
-    this.emit({ type: 'castStart', actorId: a.id, skill });
+    this.emit({ type: 'castStart', actorId: a.id, skill, speed: castSpeed(a) });
     return true;
   }
 
   private stepPlayer(a: Actor, dt: number): void {
     const d = this.defs.player;
-    a.mana = Math.min(a.maxMana, a.mana + d.manaRegen * dt);
-    a.hp = Math.min(a.maxHp, a.hp + (a.sinceHurt > d.restingAfter ? d.hpRegenResting : d.hpRegen) * dt);
+    a.mana = Math.min(a.maxMana, a.mana + d.manaRegen * (1 + a.stats.manaRegen / 100) * dt);
+    a.hp = Math.min(a.maxHp, a.hp + ((a.sinceHurt > d.restingAfter ? d.hpRegenResting : d.hpRegen) + a.stats.hpRegen) * dt);
     for (const id of Object.keys(a.cooldowns) as SkillId[]) a.cooldowns[id] = Math.max(0, a.cooldowns[id]! - dt);
 
     if (a.cast) {
       const c = a.cast;
       const def = this.defs.skills[c.skill];
-      c.time += dt;
+      c.time += dt * castSpeed(a);
       if (!c.fired && c.time >= def.windup) {
         c.fired = true;
         this.fire(a, c.skill, def, c.x, c.y);
@@ -326,7 +559,9 @@ export class World {
     }
     // A move ordered mid-cast waits in `path` until the cast is over.
     a.pace = a.cast ? 0 : 1;
-    if (!a.cast && a.attackTarget !== null) this.approach(a, a.attackTarget);
+    if (a.cast) return;
+    if (a.attackTarget !== null) this.approach(a, a.attackTarget);
+    else if (a.interactTarget !== null) this.reachFor(a, a.interactTarget);
   }
 
   /** Close in on the chosen enemy until a shard can reach it, then throw one. */
@@ -353,19 +588,51 @@ export class World {
 
   private fire(a: Actor, skill: SkillId, def: SkillDef, x: number, y: number): void {
     if (def.kind === 'nova') {
-      this.novas.push({ skill, x: a.x, y: a.y, r: 0, hit: new Set() });
+      this.novas.push({ ownerId: a.id, skill, x: a.x, y: a.y, r: 0, hit: new Set() });
       this.emit({ type: 'nova', x: a.x, y: a.y, range: def.range, speed: def.speed });
       return;
     }
     const d = Math.hypot(x - a.x, y - a.y);
     const dirX = d > 1e-6 ? (x - a.x) / d : a.dirX;
     const dirY = d > 1e-6 ? (y - a.y) / d : a.dirY;
-    const id = this.nextId++;
-    this.projectiles.set(id, { id, skill, x: a.x, y: a.y, prevX: a.x, prevY: a.y, dirX, dirY, left: def.range });
+    for (let i = 0; i <= a.stats.extraShards; i++) {
+      // The main shard flies true; extras fan out on alternating sides.
+      const turn = Math.ceil(i / 2) * (i % 2 ? 1 : -1) * SHARD_SPREAD;
+      const cos = Math.cos(turn);
+      const sin = Math.sin(turn);
+      const id = this.nextId++;
+      this.projectiles.set(id, {
+        id,
+        ownerId: a.id,
+        skill,
+        x: a.x,
+        y: a.y,
+        prevX: a.x,
+        prevY: a.y,
+        dirX: dirX * cos - dirY * sin,
+        dirY: dirX * sin + dirY * cos,
+        left: def.range,
+        power: i === 0 ? 1 : EXTRA_SHARD_POWER,
+        pierce: a.stats.pierce,
+        hit: new Set(),
+      });
+    }
   }
 
-  private strikeWith(def: SkillDef, target: Actor, fromX: number, fromY: number): void {
-    this.damage(target, this.roll(def.damage), { chill: def.chill, knockback: def.knockback, fromX, fromY });
+  /** Land a spell on an enemy, with everything the caster's gear adds. */
+  private strikeWith(ownerId: number, def: SkillDef, target: Actor, fromX: number, fromY: number, power = 1): void {
+    const owner = this.actors.get(ownerId);
+    const s = owner?.stats;
+    let amount = this.roll(def.damage);
+    let chill = def.chill;
+    if (s) {
+      amount += this.roll([s.weaponMin, s.weaponMax]) + s.coldDamage;
+      amount *= 1 + s.damagePct / 100;
+      if (target.frozen > 0) amount *= 1 + s.frozenDamage / 100;
+      if (s.chillChance > 0 && this.rng.chance(s.chillChance / 100)) chill *= 2;
+    }
+    this.damage(target, Math.max(1, Math.round(amount * power)), { chill, knockback: def.knockback * power, fromX, fromY });
+    if (target.dead && owner && !owner.dead && s) owner.hp = Math.min(owner.maxHp, owner.hp + s.lifeOnKill);
   }
 
   private stepProjectiles(dt: number): void {
@@ -381,14 +648,21 @@ export class World {
       let victim: Actor | null = null;
       let best = Infinity;
       for (const t of this.actors.values()) {
-        if (t.kind !== 'enemy' || t.dead) continue;
+        if (t.kind !== 'enemy' || t.dead || p.hit.has(t.id)) continue;
         const d = Math.hypot(t.x - p.x, t.y - p.y);
         if (d < t.radius + def.radius && d < best) {
           best = d;
           victim = t;
         }
       }
-      if (victim) this.strikeWith(def, victim, p.x - p.dirX, p.y - p.dirY);
+      if (victim) {
+        p.hit.add(victim.id);
+        this.strikeWith(p.ownerId, def, victim, p.x - p.dirX, p.y - p.dirY, p.power);
+        if (p.pierce-- > 0) {
+          this.emit({ type: 'shardHit', x: p.x, y: p.y, dirX: p.dirX, dirY: p.dirY });
+          victim = null;
+        }
+      }
       if (victim || p.left <= 1e-6 || !this.sight.isWalkablePoint(p.x, p.y)) {
         this.projectiles.delete(p.id);
         this.emit({ type: 'shardHit', x: p.x, y: p.y, dirX: p.dirX, dirY: p.dirY });
@@ -405,7 +679,7 @@ export class World {
         if (Math.hypot(t.x - n.x, t.y - n.y) > n.r + t.radius) continue;
         n.hit.add(t.id);
         // Walls shelter whatever stands behind them.
-        if (hasLineOfSight(this.sight, n, t)) this.strikeWith(def, t, n.x, n.y);
+        if (hasLineOfSight(this.sight, n, t)) this.strikeWith(n.ownerId, def, t, n.x, n.y);
       }
     }
     this.novas = this.novas.filter((n) => n.r < this.defs.skills[n.skill].range);

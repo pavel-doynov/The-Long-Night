@@ -2,12 +2,19 @@ import Phaser from 'phaser';
 import { canvasTexture, ellipse, fillPoly, linear, radial, strokePoly, type Ctx } from '../render/canvas';
 import type { Actor } from '../sim/actor';
 import type { CombatDefs, SkillId } from '../sim/defs';
+import type { Item } from '../sim/items';
+import type { Command, Drop } from '../sim/world';
+import { InventoryPanel } from '../ui/InventoryPanel';
+import { ItemTooltip } from '../ui/ItemTooltip';
 
 export interface HudData {
   player: Actor;
   defs: CombatDefs;
   /** The enemy to show at the top of the screen. */
   focus: () => Actor | null;
+  /** The item on the ground under the cursor. */
+  hoveredDrop: () => Drop | null;
+  emit: (cmd: Command) => void;
 }
 
 const ORB = 112;
@@ -24,6 +31,8 @@ const FONT = 'Georgia, serif';
 
 interface Slot {
   skill: SkillId | null;
+  /** The button that opens the bag. */
+  bag?: boolean;
   label: string;
 }
 
@@ -32,6 +41,7 @@ const SLOTS: Slot[] = [
   { skill: 'frostNova', label: 'Right click' },
   { skill: null, label: '1' },
   { skill: null, label: '2' },
+  { skill: null, bag: true, label: 'Bag (I)' },
 ];
 
 interface Orb {
@@ -60,11 +70,21 @@ export class HudScene extends Phaser.Scene {
   private hurt!: Phaser.GameObjects.Image;
   private hurtFlash = 0;
   private manaFlash = 0;
+  private manaWarned = false;
   private death!: Phaser.GameObjects.Container;
   private deathShade!: Phaser.GameObjects.Rectangle;
   private deathHint!: Phaser.GameObjects.Text;
   private help!: Phaser.GameObjects.Text;
   private panel = new Phaser.Geom.Rectangle();
+  private inventory!: InventoryPanel;
+  private itemTip!: ItemTooltip;
+  private coinBox!: Phaser.GameObjects.Container;
+  private coinText!: Phaser.GameObjects.Text;
+  private coinsShown = 0;
+  private message!: Phaser.GameObjects.Text;
+  private toldAboutBag = false;
+  /** Frame on which the bag used a click, so the same click doesn't also send her walking. */
+  private clickUsedOn = -1;
 
   constructor() {
     super('Hud');
@@ -73,6 +93,7 @@ export class HudScene extends Phaser.Scene {
   create(data: HudData): void {
     this.info = data;
     this.hurtFlash = this.manaFlash = 0;
+    this.manaWarned = false;
     makeTextures(this);
 
     this.hurt = this.add.image(0, 0, 'hud_hurt').setOrigin(0).setAlpha(0);
@@ -111,14 +132,65 @@ export class HudScene extends Phaser.Scene {
       .setOrigin(0.5, 1);
     this.tweens.add({ targets: this.help, alpha: 0, delay: 14000, duration: 2000 });
 
+    this.itemTip = new ItemTooltip(this, data.defs.loot, 30);
+    this.inventory = new InventoryPanel(this, data.player, data.defs, this.itemTip, data.emit, 20);
+    this.coinText = this.add.text(-34, 0, '0', { fontFamily: FONT, fontSize: '19px', color: '#ffdf94', stroke: '#0a0d18', strokeThickness: 4 }).setOrigin(1, 0.5);
+    this.coinBox = this.add.container(0, 26, [this.add.image(-16, 0, 'coin').setDisplaySize(26, 26), this.coinText]);
+    this.coinsShown = data.player.inventory!.coins;
+    this.toldAboutBag = false;
+    this.message = this.add
+      .text(0, 0, '', { fontFamily: FONT, fontSize: '17px', color: '#ffffff', stroke: '#0a0f1e', strokeThickness: 4, align: 'center' })
+      .setOrigin(0.5, 1)
+      .setAlpha(0);
+
+    this.input.on('pointerdown', this.onPointerDown, this);
+    this.input.on('pointerup', (p: Phaser.Input.Pointer) => this.inventory.onUp(p));
+    this.input.keyboard?.on('keydown-I', () => this.toggleBag());
+    this.input.keyboard?.on('keydown-ESC', () => this.inventory.toggle(false));
+
     this.layout();
     this.scale.on('resize', this.layout, this);
     this.events.once('shutdown', () => this.scale.off('resize', this.layout, this));
   }
 
-  /** True over the orbs and skill bar, so clicks there don't send her walking. */
+  private onPointerDown(p: Phaser.Input.Pointer): void {
+    if (this.info.player.dead) return;
+    if (p.button === 0 && SLOTS[this.slotAt(p.x, p.y)]?.bag && !this.inventory.holding) {
+      this.toggleBag();
+      return;
+    }
+    if (this.inventory.holding || this.inventory.contains(p.x, p.y)) this.clickUsedOn = this.game.loop.frame;
+    this.inventory.onDown(p);
+  }
+
+  /** How far the open bag pushes the view aside, px. */
+  get viewShift(): number {
+    return this.inventory?.viewShift ?? 0;
+  }
+
+  private toggleBag(): void {
+    if (this.info.player.dead) return;
+    this.inventory.toggle();
+    if (!this.toldAboutBag) this.message.setAlpha(0);
+    this.toldAboutBag = true;
+  }
+
+  /** A line of text above the skill bar that fades away. */
+  say(text: string, color = '#ffffff', seconds = 2): void {
+    this.tweens.killTweensOf(this.message);
+    this.message.setText(text).setColor(color).setAlpha(1);
+    this.tweens.add({ targets: this.message, alpha: 0, delay: seconds * 1000, duration: 500 });
+  }
+
+  onPickup(item: Item): void {
+    const color = this.info.defs.loot.rarities[item.rarity].color;
+    this.say(this.toldAboutBag ? item.name : `${item.name}\nPress I to open your bag`, color, this.toldAboutBag ? 1.8 : 5);
+  }
+
+  /** True over the orbs, skill bar and bag, so clicks there don't send her walking. */
   covers(x: number, y: number): boolean {
     const inOrb = (o: Orb) => Phaser.Math.Distance.Between(x, y, o.root.x, o.root.y) < (ORB / 2) * o.root.scale;
+    if (this.inventory.holding || this.inventory.contains(x, y) || this.clickUsedOn === this.game.loop.frame) return true;
     return this.panel.contains(x, y) || inOrb(this.health) || inOrb(this.mana);
   }
 
@@ -137,11 +209,32 @@ export class HudScene extends Phaser.Scene {
     this.updateOrb(this.mana, p.mana, p.maxMana, dt, time + 900);
 
     this.manaFlash = Math.max(0, this.manaFlash - dt * 2.4);
-    this.mana.text.setColor(this.manaFlash > 0 ? '#ff9a8a' : '#e6f0ff');
+    // Changing a text's colour redraws it, so only do it when it changes.
+    if (this.manaFlash > 0 !== this.manaWarned) {
+      this.manaWarned = !this.manaWarned;
+      this.mana.text.setColor(this.manaWarned ? '#ff9a8a' : '#e6f0ff');
+    }
     this.mana.root.setRotation(Math.sin(time / 18) * this.manaFlash * 0.05);
 
     this.updateCooldowns();
     this.updateTooltip();
+
+    if (p.dead && this.inventory.open) this.inventory.toggle(false);
+    const pointer = this.input.activePointer;
+    const ground = this.info.hoveredDrop();
+    if (ground?.item) this.itemTip.show(ground.item, p, false, 'Click to pick up', pointer.x - 22, pointer.y - 60);
+    else if (!this.inventory.overItem(pointer.x, pointer.y)) this.itemTip.hide();
+    this.inventory.update(pointer);
+
+    const coins = p.inventory!.coins;
+    if (coins !== this.coinsShown) {
+      this.coinsShown = coins;
+      this.tweens.killTweensOf(this.coinBox);
+      this.coinBox.setScale(1.25);
+      this.tweens.add({ targets: this.coinBox, scale: 1, duration: 260, ease: 'Quad.easeOut' });
+    }
+    this.coinText.setText(String(coins));
+    this.coinBox.setVisible(!this.inventory.open);
 
     // Red edges when hurt, and a slow pulse when close to death.
     this.hurtFlash = Math.max(0, this.hurtFlash - dt * 1.8);
@@ -164,7 +257,7 @@ export class HudScene extends Phaser.Scene {
 
   private layout(): void {
     const { width: w, height: h } = this.scale;
-    const s = Phaser.Math.Clamp(Math.min(w / 620, h / 560), 0.6, 1.1);
+    const s = Phaser.Math.Clamp(Math.min(w / 690, h / 560), 0.55, 1.1);
     const y = h - (ORB / 2 + 10) * s;
     const barWidth = SLOTS.length * (SLOT + GAP) - GAP + PAD_X * 2;
     const barHeight = SLOT + PAD_TOP + PAD_BOTTOM;
@@ -177,6 +270,9 @@ export class HudScene extends Phaser.Scene {
     this.targetBox.setX(w / 2);
     this.deathShade.setSize(w, h);
     this.death.setPosition(w / 2, h * 0.42).setScale(Math.min(1, w / 520));
+    this.inventory.layout(w, h - (ORB + 20) * s);
+    this.coinBox.setX(w - 12);
+    this.message.setPosition(w / 2, h - (ORB + 62) * s).setWordWrapWidth(w - 40);
     this.help.setPosition(w / 2, h - (ORB + 26) * s).setWordWrapWidth(w - 40);
   }
 
@@ -223,13 +319,13 @@ export class HudScene extends Phaser.Scene {
     const over: Phaser.GameObjects.GameObject[] = [];
     SLOTS.forEach((s, i) => {
       const x = -width / 2 + SLOT / 2 + i * (SLOT + GAP);
-      const icon = this.add.image(x, 0, s.skill ? `hud_${s.skill}` : 'hud_empty').setDisplaySize(SLOT, SLOT);
+      const icon = this.add.image(x, 0, s.skill ? `hud_${s.skill}` : s.bag ? 'hud_bag' : 'hud_empty').setDisplaySize(SLOT, SLOT);
       this.bar.add(icon);
       this.icons.push(s.skill ? icon : null);
-      this.bar.add(this.add.rectangle(x, 0, SLOT, SLOT).setStrokeStyle(2, s.skill ? 0xe0b868 : 0x55597a));
+      this.bar.add(this.add.rectangle(x, 0, SLOT, SLOT).setStrokeStyle(2, s.skill || s.bag ? 0xe0b868 : 0x55597a));
       over.push(
         this.add
-          .text(x, SLOT / 2 + 12, s.label, { fontFamily: FONT, fontSize: '13px', color: s.skill ? '#f6e6bd' : '#8b8fae' })
+          .text(x, SLOT / 2 + 12, s.label, { fontFamily: FONT, fontSize: '13px', color: s.skill || s.bag ? '#f6e6bd' : '#8b8fae' })
           .setOrigin(0.5),
       );
       const text = this.add.text(x, 0, '', { fontFamily: FONT, fontSize: '20px', color: '#ffffff', stroke: '#0a0d18', strokeThickness: 5 }).setOrigin(0.5);
@@ -241,24 +337,29 @@ export class HudScene extends Phaser.Scene {
     this.bar.add(over);
   }
 
+  /** Which slot of the bar a point is on, or -1. */
+  private slotAt(x: number, y: number): number {
+    const s = this.bar.scale;
+    return SLOTS.findIndex((_, n) => {
+      const cx = this.bar.x + (n - (SLOTS.length - 1) / 2) * (SLOT + GAP) * s;
+      return Math.abs(x - cx) < (SLOT / 2) * s && Math.abs(y - this.bar.y) < (SLOT / 2) * s;
+    });
+  }
+
   /** Name, cost and description of the skill under the cursor. */
   private updateTooltip(): void {
     const { x, y } = this.input.activePointer;
     const s = this.bar.scale;
-    const i = this.info.player.dead
-      ? -1
-      : SLOTS.findIndex((_, n) => {
-          const cx = this.bar.x + (n - (SLOTS.length - 1) / 2) * (SLOT + GAP) * s;
-          return Math.abs(x - cx) < (SLOT / 2) * s && Math.abs(y - this.bar.y) < (SLOT / 2) * s;
-        });
+    const i = this.info.player.dead || this.inventory.holding ? -1 : this.slotAt(x, y);
     this.tooltip.setVisible(i >= 0);
     if (i < 0) return;
     const slot = SLOTS[i];
     let text = `Key ${slot.label}\nEmpty. You'll learn a skill for this slot later.`;
+    if (slot.bag) text = 'Belongings  (I)\nEverything you carry and wear.';
     if (slot.skill) {
       const d = this.info.defs.skills[slot.skill];
       const cost = [d.mana ? `${d.mana} mana` : 'No cost', d.cooldown ? `${d.cooldown} s cooldown` : ''].filter(Boolean).join('  ·  ');
-      text = `${d.name}  (${slot.label})\n${d.description}\n${d.damage[0]}–${d.damage[1]} damage  ·  ${cost}`;
+      text = `${d.name}  (${slot.label})\n${d.description}\n${damage(d.damage, this.info.player)} damage  ·  ${cost}`;
     }
     this.tooltipText.setText(text);
     const w = this.tooltipText.width + 24;
@@ -285,6 +386,13 @@ export class HudScene extends Phaser.Scene {
       this.cooldownTexts[i].setText(left > 0 ? (left >= 1 ? String(Math.ceil(left)) : left.toFixed(1)) : '');
     });
   }
+}
+
+/** A spell's damage with everything the player wears. */
+function damage([lo, hi]: [number, number], p: Actor): string {
+  const s = p.stats;
+  const k = 1 + s.damagePct / 100;
+  return `${Math.round((lo + s.weaponMin + s.coldDamage) * k)}–${Math.round((hi + s.weaponMax + s.coldDamage) * k)}`;
 }
 
 /** The part of a square still covered when a clock hand has `f` of its turn left. */
@@ -378,6 +486,27 @@ function makeTextures(scene: Phaser.Scene): void {
       strokePoly(ctx, [[-6, -16], [0, -9], [6, -16]], '#bfe8ff', 2.5, false);
       ctx.restore();
     }
+  });
+
+  icon('hud_bag', (ctx) => {
+    // A red sack with a gold cord
+    ctx.beginPath();
+    ctx.moveTo(36, 34);
+    ctx.bezierCurveTo(8, 48, 10, 86, 34, 86);
+    ctx.lineTo(62, 86);
+    ctx.bezierCurveTo(86, 86, 88, 48, 60, 34);
+    ctx.closePath();
+    ctx.fillStyle = linear(ctx, 12, 0, 84, 0, [[0, '#6b1421'], [0.6, '#cc3a48'], [1, '#86202e']]);
+    ctx.fill();
+    ctx.strokeStyle = '#10131f';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    fillPoly(ctx, [[34, 32], [28, 12], [40, 18], [48, 9], [56, 18], [68, 12], [62, 32]], '#b22f3e');
+    strokePoly(ctx, [[34, 32], [28, 12], [40, 18], [48, 9], [56, 18], [68, 12], [62, 32]], '#10131f', 3, false);
+    strokePoly(ctx, [[32, 34], [64, 34]], '#f0c25a', 7, false);
+    strokePoly(ctx, [[56, 36], [62, 54]], '#f0c25a', 4, false);
+    ellipse(ctx, 62, 57, 5, 5, '#f0c25a');
+    strokePoly(ctx, [[26, 58], [24, 72]], 'rgba(255,190,190,0.5)', 4, false);
   });
 
   canvasTexture(scene, 'hud_empty', 96, 96, (ctx) => {

@@ -1,0 +1,87 @@
+{
+  "rarities": {
+    "common": { "label": "Common", "color": "#f4f4f4", "weight": 520, "affixes": [0, 0] },
+    "magic": { "label": "Magic", "color": "#86aeff", "weight": 340, "affixes": [1, 2] },
+    "rare": { "label": "Rare", "color": "#ffe16b", "weight": 115, "affixes": [3, 5] },
+    "legendary": { "label": "Legendary", "color": "#ff9b3d", "weight": 25, "affixes": [0, 0] }
+  },
+  "tables": {
+    "snowman": { "presentChance": 0.45, "coinChance": 0.7, "coins": [4, 11] },
+    "wolf": { "presentChance": 0.2, "coinChance": 0.4, "coins": [1, 6] }
+  },
+  "starter": ["gnarledBranch"],
+  "rareNames": {
+    "first": ["Grim", "Hollow", "Winter", "Ember", "Raven", "Solstice", "Bitter", "Yule", "Moon", "Ash", "Sorrow", "Holly", "Rime", "Candle", "Wolf"],
+    "last": {
+      "weapon": ["Spire", "Reach", "Thorn", "Call", "Needle"],
+      "helm": ["Crown", "Brow", "Cowl", "Peak"],
+      "chest": ["Shroud", "Mantle", "Embrace", "Hide"],
+      "gloves": ["Grasp", "Touch", "Claws", "Hold"],
+      "boots": ["Stride", "Trail", "Tread", "March"],
+      "amulet": ["Heart", "Whisper", "Chime", "Tear"],
+      "ring": ["Loop", "Vow", "Knot", "Circle"]
+    }
+  },
+  "legendaries": {
+    "splinterfrost": {
+      "name": "Splinterfrost",
+      "base": "icicleRod",
+      "level": 1,
+      "effect": "Ice Shard throws 2 extra shards that deal half damage",
+      "flavor": "It broke once. It has not stopped breaking since.",
+      "mods": [
+        { "stat": "extraShards", "range": [2, 2] },
+        { "stat": "coldDamage", "range": [2, 4] },
+        { "stat": "attackSpeed", "range": [5, 10] }
+      ]
+    },
+    "firstFrost": {
+      "name": "Crown of the First Frost",
+      "base": "pointedHat",
+      "level": 1,
+      "effect": "Frozen enemies take 60% more damage",
+      "flavor": "Worn by the one who taught winter its name.",
+      "mods": [
+        { "stat": "frozenDamage", "range": [60, 60] },
+        { "stat": "chillChance", "range": [20, 35] },
+        { "stat": "maxMana", "range": [10, 18] }
+      ]
+    },
+    "saintsMittens": {
+      "name": "The Saint's Lost Mittens",
+      "base": "knittedMittens",
+      "level": 1,
+      "effect": "Ice Shard passes through 1 enemy",
+      "flavor": "Still warm. He cannot have gone far.",
+      "mods": [
+        { "stat": "pierce", "range": [1, 1] },
+        { "stat": "attackSpeed", "range": [8, 15] },
+        { "stat": "maxHp", "range": [10, 20] }
+      ]
+    },
+    "brokenLink": {
+      "name": "Broken Link",
+      "base": "copperBand",
+      "level": 1,
+      "effect": "Frost Nova's cooldown is 35% shorter",
+      "flavor": "One ring of a very long chain.",
+      "mods": [
+        { "stat": "novaCooldown", "range": [35, 35] },
+        { "stat": "damagePct", "range": [10, 18] },
+        { "stat": "manaRegen", "range": [15, 30] }
+      ]
+    },
+    "lastCandle": {
+      "name": "The Last Candle",
+      "base": "glassPendant",
+      "level": 1,
+      "effect": "Each kill restores 6 health",
+      "flavor": "While it burns, the night has not won.",
+      "mods": [
+        { "stat": "lifeOnKill", "range": [6, 6] },
+        { "stat": "lightRadius", "range": [35, 50] },
+        { "stat": "maxHp", "range": [12, 25] }
+      ]
+    }
+  }
+}
