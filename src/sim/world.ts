@@ -4,6 +4,14 @@ import { Rng } from './rng';
 
 /** Fixed simulation step. The sim always advances in these steps, whatever the frame rate. */
 export const SIM_DT = 1 / 60;
+/** Tiles/s² when speeding up. High, so starts stay snappy but not instant. */
+const ACCEL = 32;
+/** Tiles/s² when easing into the destination. */
+const DECEL = 26;
+/** Never crawl slower than this while a path remains, so arrival always finishes. */
+const MIN_ARRIVE_SPEED = 0.9;
+/** Share of speed kept when reversing direction outright. Gentle bends cost almost nothing. */
+const TURN_KEEP = 0.25;
 
 /**
  * Everything that changes the simulation comes in as a command. Input code (or, later,
@@ -23,8 +31,10 @@ export interface Actor {
   prevX: number;
   prevY: number;
   radius: number;
-  /** Tiles per second. */
+  /** Top speed, tiles per second. */
   speed: number;
+  /** Current speed, tiles per second. */
+  vel: number;
   path: Vec2[];
   moving: boolean;
   /** Last movement direction in world space (unit vector). */
@@ -56,6 +66,7 @@ export class World {
       prevY: y,
       radius: 0.3,
       speed: 4.2,
+      vel: 0,
       path: [],
       moving: false,
       dirX: 1,
@@ -76,6 +87,7 @@ export class World {
     actor.y = actor.prevY = y;
     actor.path = [];
     actor.moving = false;
+    actor.vel = 0;
   }
 
   step(): void {
@@ -105,7 +117,29 @@ export class World {
   }
 
   private move(a: Actor): void {
-    let budget = a.speed * SIM_DT;
+    if (a.path.length === 0) {
+      a.vel = 0;
+      a.moving = false;
+      return;
+    }
+    // Speed up toward top speed, and ease off so we arrive smoothly instead of stopping dead.
+    let remaining = Math.hypot(a.path[0].x - a.x, a.path[0].y - a.y);
+    for (let i = 1; i < a.path.length; i++) {
+      remaining += Math.hypot(a.path[i].x - a.path[i - 1].x, a.path[i].y - a.path[i - 1].y);
+    }
+    // Sharp turns shed speed, which ACCEL then quickly wins back.
+    const toX = a.path[0].x - a.x;
+    const toY = a.path[0].y - a.y;
+    const dist = Math.hypot(toX, toY);
+    if (dist > 1e-6 && a.vel > 0) {
+      const align = (toX * a.dirX + toY * a.dirY) / dist;
+      a.vel *= TURN_KEEP + (1 - TURN_KEEP) * ((1 + align) / 2);
+    }
+    const arrive = Math.max(MIN_ARRIVE_SPEED, Math.sqrt(2 * DECEL * remaining));
+    const target = Math.min(a.speed, arrive);
+    a.vel = a.vel < target ? Math.min(target, a.vel + ACCEL * SIM_DT) : target;
+
+    let budget = a.vel * SIM_DT;
     let moved = false;
     while (budget > 1e-9 && a.path.length > 0) {
       const wp = a.path[0];
@@ -128,6 +162,7 @@ export class World {
       }
       moved = true;
     }
+    if (a.path.length === 0) a.vel = 0;
     a.moving = moved;
   }
 }

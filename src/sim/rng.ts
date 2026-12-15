@@ -1,3 +1,23 @@
+/** Stateless hash of a grid cell to [0, 1). For visual variety that must not depend on draw order. */
+export function hash2(x: number, y: number, seed = 0): number {
+  let h = (Math.imul(x | 0, 374761393) + Math.imul(y | 0, 668265263) + Math.imul(seed | 0, 1442695041)) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
+}
+
+/** Smooth value noise in [0, 1], about one bump per unit. */
+export function noise2(x: number, y: number, seed = 0): number {
+  const xi = Math.floor(x);
+  const yi = Math.floor(y);
+  const ease = (t: number) => t * t * (3 - 2 * t);
+  const tx = ease(x - xi);
+  const ty = ease(y - yi);
+  const top = hash2(xi, yi, seed) * (1 - tx) + hash2(xi + 1, yi, seed) * tx;
+  const bottom = hash2(xi, yi + 1, seed) * (1 - tx) + hash2(xi + 1, yi + 1, seed) * tx;
+  return top * (1 - ty) + bottom * ty;
+}
+
 /**
  * Seedable random-number generator (mulberry32).
  * Everything in the simulation that needs randomness must use this, never Math.random,

@@ -221,6 +221,12 @@ A small piece of Region 1 that feels like Diablo.
 | 2026-12-14 | World units are tiles (tile x,y covers [x,x+1)×[y,y+1)); 64×32 iso diamonds; sim steps at a fixed 60 Hz and the renderer interpolates | Simple, deterministic, smooth at any frame rate |
 | 2026-12-14 | Maps are handcrafted as JSON layers (rects, points, seeded scatter), not ASCII art | Easy to edit precisely, and still data-driven |
 | 2026-12-14 | Releasing the mouse lets the player finish walking to the last target (Diablo-like) | Feels responsive without stopping dead |
+| 2026-12-14 | M1.1 polish: placeholder art is drawn with canvas gradients at boot (`src/render/textures.ts`, `structures.ts`); texture keys stay stable so real sprites can replace them | Higher fidelity without blocking on art |
+| 2026-12-14 | Night lighting is a screen-sized multiply layer (moonlight ambient + additive lights); fog, snow and vignette sit on top | Cheap, looks good, and the crypt's light radius (M1.6) can reuse it |
+| 2026-12-14 | Buildings are multi-tile `structure` layers drawn as one sprite; `DepthSorter` lifts anything in front of a wall above the building; objects in front of the player fade | Iso sorting of big sprites can't be done with one number per object |
+| 2026-12-14 | Movement has acceleration and arrival easing in the sim (deterministic); walk animation is render-only | Less stiff without breaking determinism |
+| 2026-12-15 | The witch is drawn every frame from any angle (`src/render/witchArt.ts`) instead of a mirrored flat sprite. Real sprites would need 8 or more directions | Mirroring looked like a paper cut-out flipping over |
+| 2026-12-15 | Falling snow hangs in the world, not on the screen; lights blend toward their colour instead of adding | Snow slid with the camera; added light bleached the ground white |
 | 2026-12-14 | **Claude does not commit.** The user makes every commit. This replaces "commit at the end of each sub-milestone" in section 9 | Keeps the GitHub contributors list clean |
 
 ## 11. Open questions for the user

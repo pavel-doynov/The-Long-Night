@@ -1,25 +1,59 @@
 import Phaser from 'phaser';
 import { TILE_DEFS, VILLAGE_MAP } from '../data';
 import { PointerMoveInput } from '../input/PointerMoveInput';
+import { Atmosphere } from '../render/Atmosphere';
+import { lerpColor } from '../render/canvas';
+import { DepthSorter, Occluders } from '../render/DepthSorter';
+import { marginTreeAt, paintGround, VOID_COLOR } from '../render/GroundPainter';
 import { depthAt, worldToScreen } from '../render/iso';
-import { blockKey, groundKey } from '../render/textures';
-import { Rng } from '../sim/rng';
+import { LightLayer, type Light } from '../render/LightLayer';
+import { buildStructureArt } from '../render/structures';
+import { LIGHT_HEIGHT, setAnchor, TREE_VARIANTS } from '../render/textures';
+import { WitchView } from '../render/WitchView';
 import { SIM_DT, World, type Actor } from '../sim/world';
 import { loadMap, type LevelMap } from '../world/mapLoader';
 
 /** Don't try to catch up more than this after a stall (tab in background etc.). */
 const MAX_FRAME_TIME = 0.25;
 /** Tiles of decorative forest drawn outside the playable map. */
-const FOREST_MARGIN = 6;
+const FOREST_MARGIN = 8;
+/** The camera centre stays this many tiles inside the map edge. */
+const CAMERA_INSET = 7;
+/** Moonlight: what an unlit spot looks like. */
+const AMBIENT = 0x6573a0;
+
+const DEPTH = {
+  ground: 0,
+  footprint: 1,
+  groundFx: 2,
+  fog: 900_000,
+  lights: 910_000,
+  snow: 920_000,
+  vignette: 930_000,
+  debug: 10_000_000,
+};
 
 export class OverworldScene extends Phaser.Scene {
   private map!: LevelMap;
   private world!: World;
   private player!: Actor;
-  private playerSprite!: Phaser.GameObjects.Image;
-  private playerShadow!: Phaser.GameObjects.Image;
+  private witch!: WitchView;
   private moveInput!: PointerMoveInput;
+  private sorter!: DepthSorter;
+  private occluders!: Occluders;
+  private lighting!: LightLayer;
+  private atmosphere!: Atmosphere;
+  private playerLight!: Light;
+  private footprints: Phaser.GameObjects.Image[] = [];
+  private footprintIndex = 0;
+  private puffs!: Phaser.GameObjects.Particles.ParticleEmitter;
   private accumulator = 0;
+  private lastX = 0;
+  private lastY = 0;
+  private camX = 0;
+  private camY = 0;
+  private lookX = 0;
+  private lookY = 0;
   private debugText?: Phaser.GameObjects.Text;
 
   constructor() {
@@ -28,26 +62,38 @@ export class OverworldScene extends Phaser.Scene {
 
   create(): void {
     this.accumulator = 0;
+    this.footprints = [];
     this.map = loadMap(VILLAGE_MAP, TILE_DEFS);
-    this.world = new World(this.map.grid, this.map.id.length * 7919 + VILLAGE_MAP.seed);
+    this.world = new World(this.map.grid, VILLAGE_MAP.seed);
     const [sx, sy] = this.map.markers.spawn;
     this.player = this.world.addPlayer(sx, sy);
+    this.lastX = sx;
+    this.lastY = sy;
 
-    this.cameras.main.setBackgroundColor('#070a12');
-    this.buildMap();
-    this.buildPlayer();
-    this.buildSnowfall();
+    this.cameras.main.setBackgroundColor(VOID_COLOR);
+    this.sorter = new DepthSorter();
+    this.occluders = new Occluders();
+    this.lighting = new LightLayer(this, AMBIENT, DEPTH.lights);
 
-    const cam = this.cameras.main;
-    const { width: w, height: h } = this.map;
-    // Keep the camera inside the forest margin (a few tiles in from its outer edge).
-    const m = FOREST_MARGIN - 2;
-    const left = worldToScreen(-m, h + m).x;
-    const right = worldToScreen(w + m, -m).x;
-    const top = worldToScreen(-m, -m).y;
-    const bottom = worldToScreen(w + m, h + m).y;
-    cam.setBounds(left, top, right - left, bottom - top);
-    cam.startFollow(this.playerSprite, false, 0.15, 0.15, 0, 24);
+    const timings: Record<string, number> = {};
+    const timed = (name: string, fn: () => void) => {
+      const t0 = performance.now();
+      fn();
+      timings[name] = Math.round(performance.now() - t0);
+    };
+    timed('ground', () => paintGround(this, this.map, TILE_DEFS, FOREST_MARGIN));
+    timed('structures', () => this.buildStructures());
+    timed('props', () => this.buildTileProps());
+    timed('margin', () => this.buildForestMargin());
+    timed('decor', () => this.buildDecor());
+    timed('player', () => this.buildPlayer());
+    timed('atmosphere', () => (this.atmosphere = new Atmosphere(this, this.map.width, this.map.height, DEPTH)));
+
+    const c = worldToScreen(sx, sy);
+    this.camX = c.x;
+    this.camY = c.y;
+    this.lookX = this.lookY = 0;
+    this.cameras.main.centerOn(c.x, c.y - 30);
 
     this.moveInput = new PointerMoveInput(
       this,
@@ -61,169 +107,304 @@ export class OverworldScene extends Phaser.Scene {
       this.debugText = this.add
         .text(8, 8, '', { fontFamily: 'monospace', fontSize: '12px', color: '#9fb4d8' })
         .setScrollFactor(0)
-        .setDepth(1e7);
+        .setDepth(DEPTH.debug);
       this.input.keyboard?.on('keydown-F3', () => this.debugText?.setVisible(!this.debugText.visible));
-      (window as unknown as { __tln: unknown }).__tln = { scene: this, world: this.world, player: this.player };
+      (window as unknown as { __tln: unknown }).__tln = { scene: this, world: this.world, player: this.player, timings };
     }
   }
 
   update(time: number, delta: number): void {
+    const dt = Math.min(delta / 1000, MAX_FRAME_TIME);
     this.moveInput.update(time);
 
-    this.accumulator += Math.min(delta / 1000, MAX_FRAME_TIME);
+    this.accumulator += dt;
     while (this.accumulator >= SIM_DT) {
       this.world.step();
       this.accumulator -= SIM_DT;
     }
     const alpha = this.accumulator / SIM_DT;
-    this.renderPlayer(alpha);
+
+    const a = this.player;
+    const x = a.prevX + (a.x - a.prevX) * alpha;
+    const y = a.prevY + (a.y - a.prevY) * alpha;
+    const travelled = Math.hypot(x - this.lastX, y - this.lastY);
+    this.lastX = x;
+    this.lastY = y;
+    const s = worldToScreen(x, y);
+    const depth = this.sorter.depthFor(x, y);
+    this.witch.update(dt, s.x, s.y, depth, a.vel / a.speed, a.dirX, a.dirY, travelled);
+    this.playerLight.x = x;
+    this.playerLight.y = y;
+
+    this.updateCamera(dt, x, y);
+    this.occluders.update(new Phaser.Geom.Rectangle(s.x - 12, s.y - 78, 24, 74), depth, dt);
+    this.atmosphere.update(dt, s.x, s.y - 40);
+    this.lighting.render(time);
 
     if (this.debugText?.visible) {
       const p = this.moveInput.pointerWorld(this.input.activePointer);
       this.debugText.setText(
-        `fps ${this.game.loop.actualFps.toFixed(0)}  tick ${this.world.tick}\n` +
-          `player ${this.player.x.toFixed(2)}, ${this.player.y.toFixed(2)}\n` +
+        `fps ${this.game.loop.actualFps.toFixed(0)}  tick ${this.world.tick}  objects ${this.children.length}\n` +
+          `player ${a.x.toFixed(2)}, ${a.y.toFixed(2)}  speed ${a.vel.toFixed(2)}\n` +
           `cursor tile ${Math.floor(p.x)}, ${Math.floor(p.y)}  (F3 hides)`,
       );
     }
   }
 
-  /** Purely visual forest around the playable area, so the map edge never shows a void. */
-  private buildForestMargin(): void {
+  /** Ease toward the player with a little lookahead in the direction of travel. */
+  private updateCamera(dt: number, x: number, y: number): void {
+    const a = this.player;
+    // The lookahead swings round slowly, so quick changes of direction don't throw the view about.
+    const look = (a.vel / a.speed) * 1.1;
+    const kl = 1 - Math.exp(-dt * 2.2);
+    this.lookX += (a.dirX * look - this.lookX) * kl;
+    this.lookY += (a.dirY * look - this.lookY) * kl;
     const { width: w, height: h } = this.map;
-    const rng = new Rng(VILLAGE_MAP.seed ^ 0x5eed);
-    for (let y = -FOREST_MARGIN; y < h + FOREST_MARGIN; y++) {
-      for (let x = -FOREST_MARGIN; x < w + FOREST_MARGIN; x++) {
-        const v = rng.int(0, 255);
-        const hasTree = rng.chance(0.8);
-        if (x >= 0 && y >= 0 && x < w && y < h) continue;
-        const c = worldToScreen(x + 0.5, y + 0.5);
-        this.add.image(c.x, c.y, groundKey('snow', v)).setDepth(0);
-        if (hasTree) {
-          this.add
-            .image(c.x, c.y, `tree_${v & 1}`)
-            .setOrigin(0.5, 104 / 110)
-            .setScale(0.9 + (v % 5) * 0.06)
-            .setFlipX((v & 2) !== 0)
-            .setTint(0xb8c2d6)
-            .setDepth(depthAt(x + 0.5, y + 0.5));
-        }
-      }
-    }
+    const tx = Phaser.Math.Clamp(x + this.lookX, CAMERA_INSET, w - CAMERA_INSET);
+    const ty = Phaser.Math.Clamp(y + this.lookY, CAMERA_INSET, h - CAMERA_INSET);
+    const t = worldToScreen(tx, ty);
+    const k = 1 - Math.exp(-dt * 5);
+    this.camX += (t.x - this.camX) * k;
+    this.camY += (t.y - this.camY) * k;
+    this.cameras.main.centerOn(this.camX, this.camY - 30);
   }
 
-  private buildMap(): void {
-    this.buildForestMargin();
+  private buildStructures(): void {
+    this.map.structures.forEach((s, i) => {
+      const art = buildStructureArt(this, s, i);
+      const p = worldToScreen(s.x, s.y);
+      const depth = this.sorter.addStructure(s);
+      const img = this.add.image(p.x, p.y, art.key).setOrigin(art.originX, art.originY).setDepth(depth);
+      this.occluders.add(img, 0.05);
+      for (const l of art.lights) {
+        this.lighting.add({ ...l });
+        if (l.z > 0) {
+          // A little bloom on each lit window.
+          const g = worldToScreen(l.x, l.y);
+          this.add
+            .image(g.x, g.y - l.z, 'light')
+            .setTint(l.color)
+            .setBlendMode(Phaser.BlendModes.ADD)
+            .setScale(0.14, 0.18)
+            .setAlpha(0.55)
+            .setDepth(depth + 0.02);
+        }
+      }
+      if (art.chimney) {
+        const c = worldToScreen(art.chimney.x, art.chimney.y);
+        this.add
+          .particles(c.x, c.y - art.chimney.z, 'puff', {
+            lifespan: { min: 4000, max: 6500 },
+            frequency: 260,
+            speedY: { min: -26, max: -14 },
+            speedX: { min: 2, max: 12 },
+            scale: { start: 0.35, end: 1.8 },
+            alpha: { start: 0.28, end: 0 },
+            tint: 0x8790a6,
+          })
+          .setDepth(DEPTH.fog - 1);
+      }
+    });
+  }
+
+  private buildTileProps(): void {
     const { width: w, height: h, tiles, variant } = this.map;
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
         const i = y * w + x;
-        const id = tiles[i];
-        const def = TILE_DEFS[id];
+        const def = TILE_DEFS[tiles[i]];
+        if (!def.prop) continue;
         const v = variant[i];
         const c = worldToScreen(x + 0.5, y + 0.5);
-        this.add.image(c.x, c.y, groundKey(id, v)).setDepth(0);
+        const depth = this.sorter.depthFor(x + 0.5, y + 0.5);
+        const add = (key: string, anchor = key) => setAnchor(this.add.image(c.x, c.y, key), anchor).setDepth(depth);
 
-        const depth = depthAt(x + 0.5, y + 0.5);
         switch (def.prop) {
           case 'tree': {
-            const s = 0.85 + (v % 7) * 0.05;
-            this.add
-              .image(c.x, c.y, `tree_${v & 1}`)
-              .setOrigin(0.5, 104 / 110)
-              .setScale(s)
-              .setFlipX((v & 2) !== 0)
-              .setDepth(depth);
+            const k = v % 10 === 0 ? TREE_VARIANTS - 1 : v % (TREE_VARIANTS - 1);
+            const img = add(`tree_${k}`, 'tree')
+              .setScale(0.85 + (v % 7) * 0.04)
+              .setFlipX((v & 32) !== 0);
+            this.occluders.add(img);
             break;
           }
           case 'rock':
-            this.add.image(c.x, c.y, 'rock').setOrigin(0.5, 22 / 28).setFlipX((v & 1) !== 0).setDepth(depth);
-            break;
           case 'tomb':
-            this.add.image(c.x, c.y, 'tomb').setOrigin(0.5, 31 / 34).setDepth(depth);
+          case 'crate':
+          case 'barrel':
+            add(def.prop).setFlipX((v & 1) !== 0);
             break;
-          case 'block': {
-            const bh = def.block!.height;
-            const key = blockKey(id, def.block!.windows ? v % 3 : 0);
-            this.add.image(c.x, c.y, key).setOrigin(0.5, (16 + bh) / (32 + bh)).setDepth(depth);
+          case 'well':
+          case 'stall':
+            this.occluders.add(add(def.prop), 0.1);
+            break;
+          case 'lamp': {
+            this.occluders.add(add('lamp'), 0.3);
+            const l = { x: x + 0.5, y: y + 0.5, z: LIGHT_HEIGHT.lamp };
+            this.lighting.add({ ...l, color: 0xffdca6, radius: 180, intensity: 0.95, flicker: true });
+            this.add
+              .image(c.x, c.y - l.z, 'light')
+              .setTint(0xffd590)
+              .setBlendMode(Phaser.BlendModes.ADD)
+              .setScale(0.22)
+              .setAlpha(0.6)
+              .setDepth(depth + 0.01);
             break;
           }
           case 'shrine':
-            this.add.image(c.x, c.y, 'shrine_unlit').setOrigin(0.5, 78 / 80).setDepth(depth);
+            this.occluders.add(add('shrine_unlit'), 0.3);
             break;
           case 'campfire':
-            this.buildCampfire(c.x, c.y, depth);
+            this.buildCampfire(c.x, c.y, x + 0.5, y + 0.5, depth);
+            break;
+          case 'bridge':
+            add('bridge').setDepth(DEPTH.footprint);
+            break;
+          case 'crypt':
+            add('crypt').setDepth(DEPTH.footprint);
+            this.lighting.add({ x: x + 0.5, y: y + 0.5, z: 0, color: 0xff4a20, radius: 80, intensity: 0.75, flicker: true });
             break;
         }
       }
     }
   }
 
-  private buildCampfire(x: number, y: number, depth: number): void {
-    const glow = this.add
-      .image(x, y - 6, 'glow')
-      .setTint(0xff8a3a)
+  private buildCampfire(sx: number, sy: number, wx: number, wy: number, depth: number): void {
+    this.add
+      .image(sx, sy - 4, 'light')
+      .setTint(0xff7a2a)
       .setBlendMode(Phaser.BlendModes.ADD)
-      .setScale(3.2, 2.2)
-      .setAlpha(0.55)
-      .setDepth(5);
-    this.add.image(x, y, 'campfire').setOrigin(0.5, 18 / 28).setDepth(depth);
-    const flame = this.add.image(x, y - 2, 'flame').setOrigin(0.5, 1).setDepth(depth + 0.1);
-    this.tweens.add({ targets: flame, scaleY: { from: 0.85, to: 1.15 }, scaleX: { from: 1.05, to: 0.9 }, duration: 180, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
-    this.tweens.add({ targets: glow, alpha: { from: 0.45, to: 0.62 }, duration: 260, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
+      .setScale(1.5, 0.95)
+      .setAlpha(0.3)
+      .setDepth(DEPTH.groundFx);
+    setAnchor(this.add.image(sx, sy, 'campfire'), 'campfire').setDepth(depth);
+    const flames = [
+      { dx: 0, s: 1, a: 1, add: false },
+      { dx: -5, s: 0.65, a: 0.9, add: false },
+      { dx: 5, s: 0.7, a: 0.9, add: false },
+      { dx: 0, s: 0.75, a: 0.8, add: true },
+    ];
+    flames.forEach((f, i) => {
+      const img = setAnchor(this.add.image(sx + f.dx, sy - 1, 'flame'), 'flame')
+        .setScale(f.s)
+        .setAlpha(f.a)
+        .setDepth(depth + 0.01 * (i + 1));
+      if (f.add) img.setBlendMode(Phaser.BlendModes.ADD);
+      this.tweens.add({
+        targets: img,
+        scaleY: { from: f.s * 0.82, to: f.s * 1.18 },
+        scaleX: { from: f.s * 1.06, to: f.s * 0.9 },
+        duration: 150 + i * 37,
+        yoyo: true,
+        repeat: -1,
+        ease: 'Sine.easeInOut',
+      });
+    });
+    this.add
+      .particles(sx, sy - 14, 'dot', {
+        lifespan: { min: 900, max: 1700 },
+        frequency: 110,
+        speedY: { min: -70, max: -28 },
+        speedX: { min: -14, max: 14 },
+        scale: { start: 0.9, end: 0.2 },
+        alpha: { start: 1, end: 0 },
+        tint: [0xffb050, 0xff7a2a, 0xffe08a],
+        blendMode: Phaser.BlendModes.ADD,
+      })
+      .setDepth(depth + 0.1);
+    this.lighting.add({ x: wx, y: wy, z: LIGHT_HEIGHT.campfire, color: 0xffb878, radius: 320, intensity: 1, flicker: true });
+  }
+
+  /** Dense dark forest beyond the playable edge, fading into the night. */
+  private buildForestMargin(): void {
+    const { width: w, height: h } = this.map;
+    for (let y = -FOREST_MARGIN; y < h + FOREST_MARGIN; y++) {
+      for (let x = -FOREST_MARGIN; x < w + FOREST_MARGIN; x++) {
+        if (x >= 0 && y >= 0 && x < w && y < h) continue;
+        if (!marginTreeAt(this.map, x, y)) continue;
+        const out = Math.max(-x, -y, x - (w - 1), y - (h - 1));
+        const f = Math.min(1, out / FOREST_MARGIN);
+        const v = Math.floor((((x * 73856093) ^ (y * 19349663)) >>> 0) % 997);
+        const c = worldToScreen(x + 0.5, y + 0.5);
+        const img = setAnchor(this.add.image(c.x, c.y, `tree_${v % (TREE_VARIANTS - 1)}`), 'tree')
+          .setScale(0.9 + (v % 6) * 0.05)
+          .setFlipX((v & 1) !== 0)
+          .setTint(lerpColor(0xffffff, VOID_COLOR, Math.pow(f, 0.7) * 0.9))
+          .setDepth(depthAt(x + 0.5, y + 0.5));
+        if (out <= 3) this.occluders.add(img);
+      }
+    }
+  }
+
+  private buildDecor(): void {
+    for (const d of this.map.decor) {
+      const c = worldToScreen(d.x, d.y);
+      setAnchor(this.add.image(c.x, c.y, d.kind), d.kind)
+        .setFlipX((d.variant & 1) !== 0)
+        .setScale(0.8 + (d.variant % 5) * 0.08)
+        .setDepth(this.sorter.depthFor(d.x, d.y));
+    }
   }
 
   private buildPlayer(): void {
     const c = worldToScreen(this.player.x, this.player.y);
-    this.playerShadow = this.add.image(c.x, c.y, 'shadow');
-    this.playerSprite = this.add.image(c.x, c.y, 'witch').setOrigin(0.5, 67 / 72);
+    this.witch = new WitchView(this, c.x, c.y);
+    this.witch.onStep = (side) => this.footstep(side);
+    this.playerLight = this.lighting.add({ x: this.player.x, y: this.player.y, z: 40, color: 0xb4d2ff, radius: 130, intensity: 0.6 }, true);
+
+    for (let i = 0; i < 90; i++) {
+      this.footprints.push(this.add.image(0, 0, 'footprint').setTint(0x56627e).setAlpha(0).setDepth(DEPTH.footprint));
+    }
+    this.puffs = this.add
+      .particles(0, 0, 'puff', {
+        emitting: false,
+        lifespan: { min: 350, max: 650 },
+        speed: { min: 8, max: 24 },
+        angle: { min: 200, max: 340 },
+        scale: { start: 0.18, end: 0.5 },
+        alpha: { start: 0.5, end: 0 },
+        tint: 0xe6eef8,
+      })
+      .setDepth(DEPTH.groundFx);
   }
 
-  private renderPlayer(alpha: number): void {
+  private footstep(side: -1 | 1): void {
     const a = this.player;
-    const x = a.prevX + (a.x - a.prevX) * alpha;
-    const y = a.prevY + (a.y - a.prevY) * alpha;
-    const c = worldToScreen(x, y);
-    const depth = depthAt(x, y);
-    this.playerShadow.setPosition(c.x, c.y).setDepth(depth - 0.2);
-    // Small walking bob so movement reads at a glance.
-    const bob = a.moving ? Math.abs(Math.sin(this.time.now / 95)) * 2 : 0;
-    this.playerSprite.setPosition(c.x, c.y - bob).setDepth(depth);
-    // Screen-space horizontal direction is (dirX - dirY); face left or right.
-    const sdx = a.dirX - a.dirY;
-    if (Math.abs(sdx) > 0.05) this.playerSprite.setFlipX(sdx < 0);
+    const tile = this.map.tiles[Math.floor(a.y) * this.map.width + Math.floor(a.x)];
+    if (tile === 'bridge' || tile === 'ice') return;
+    const s = worldToScreen(this.lastX, this.lastY);
+    const sdx = (a.dirX - a.dirY) * 32;
+    const sdy = (a.dirX + a.dirY) * 16;
+    const ang = Math.atan2(sdy, sdx);
+    const px = -Math.sin(ang) * side * 3.5;
+    const py = Math.cos(ang) * side * 3.5;
+    const fp = this.footprints[this.footprintIndex];
+    this.footprintIndex = (this.footprintIndex + 1) % this.footprints.length;
+    this.tweens.killTweensOf(fp);
+    fp.setPosition(s.x + px, s.y + py).setRotation(ang).setAlpha(tile === 'snow' || tile === 'field' ? 0.55 : 0.3);
+    this.tweens.add({ targets: fp, alpha: 0, delay: 4000, duration: 9000 });
+    this.puffs.explode(3, s.x + px, s.y + py);
   }
 
   private showClickMarker(x: number, y: number): void {
     const c = worldToScreen(x, y);
-    const g = this.add.graphics({ x: c.x, y: c.y }).setDepth(5);
-    g.lineStyle(2, 0x9fe3ff, 0.9);
-    g.strokePoints(
-      [
-        { x: 0, y: -10 },
-        { x: 20, y: 0 },
-        { x: 0, y: 10 },
-        { x: -20, y: 0 },
-      ],
-      true,
-    );
-    this.tweens.add({ targets: g, scale: 0.3, alpha: 0, duration: 380, ease: 'Quad.easeIn', onComplete: () => g.destroy() });
-  }
-
-  private buildSnowfall(): void {
-    this.add
-      .particles(0, 0, 'snowflake', {
-        x: { min: -200, max: 2800 },
-        y: -20,
-        lifespan: 14000,
-        speedY: { min: 22, max: 55 },
-        speedX: { min: -22, max: 6 },
-        scale: { min: 0.25, max: 0.9 },
-        alpha: { min: 0.35, max: 0.85 },
-        frequency: 45,
-        quantity: 1,
-      })
-      .setScrollFactor(0)
-      .setDepth(1e6);
+    [0, 90].forEach((delay) => {
+      const ring = this.add
+        .image(c.x, c.y, 'ring')
+        .setTint(0x9fe3ff)
+        .setBlendMode(Phaser.BlendModes.ADD)
+        .setScale(0.35)
+        .setAlpha(0)
+        .setDepth(DEPTH.groundFx);
+      this.tweens.add({
+        targets: ring,
+        delay,
+        scale: { from: 0.35, to: 0.75 },
+        alpha: { from: 0.9, to: 0 },
+        duration: 420,
+        ease: 'Cubic.easeOut',
+        onComplete: () => ring.destroy(),
+      });
+    });
   }
 }

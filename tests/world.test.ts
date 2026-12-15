@@ -63,6 +63,41 @@ describe('Village map', () => {
     expect(again.variant).toEqual(map.variant);
   });
 
+  it('blocks building footprints and keeps decor off blocked tiles', () => {
+    expect(map.structures.length).toBe(9);
+    for (const s of map.structures) {
+      for (let y = s.y; y < s.y + s.h; y++) for (let x = s.x; x < s.x + s.w; x++) expect(map.grid.isWalkable(x, y)).toBe(false);
+    }
+    expect(map.decor.length).toBeGreaterThan(0);
+    for (const d of map.decor) expect(map.grid.isWalkablePoint(d.x, d.y)).toBe(true);
+  });
+
+  it('eases in and out: starts slower than top speed and arrives exactly', () => {
+    const world = new World(map.grid, 1);
+    const p = world.addPlayer(...map.markers.spawn);
+    world.enqueue({ type: 'moveTo', actorId: p.id, x: 22.5, y: 36.5 });
+    world.step();
+    expect(p.vel).toBeLessThan(p.speed);
+    for (let i = 0; i < 20; i++) world.step();
+    expect(p.vel).toBeCloseTo(p.speed, 5);
+    runUntilStopped(world);
+    expect(p.y).toBeCloseTo(36.5, 5);
+    expect(p.vel).toBe(0);
+  });
+
+  it('sheds speed on a reversal and gets it back quickly', () => {
+    const world = new World(map.grid, 1);
+    const p = world.addPlayer(22.5, 43.5);
+    world.enqueue({ type: 'moveTo', actorId: p.id, x: 22.5, y: 33.5 });
+    for (let i = 0; i < 40; i++) world.step();
+    expect(p.vel).toBeCloseTo(p.speed, 5);
+    world.enqueue({ type: 'moveTo', actorId: p.id, x: 22.5, y: 43.5 });
+    world.step();
+    expect(p.vel).toBeLessThan(p.speed * 0.5);
+    for (let i = 0; i < 10; i++) world.step();
+    expect(p.vel).toBeCloseTo(p.speed, 5);
+  });
+
   it('lets the player reach the crypt, the shrine, every campfire and the far side of the bridge', () => {
     const reach = (x: number, y: number) => {
       const path = findPath(map.grid, spawn, { x, y });

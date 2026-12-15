@@ -1,5 +1,4 @@
 import Phaser from 'phaser';
-import { TILE_DEFS } from '../data';
 import { generateTextures } from '../render/textures';
 
 export class BootScene extends Phaser.Scene {
@@ -8,7 +7,7 @@ export class BootScene extends Phaser.Scene {
   }
 
   create(): void {
-    generateTextures(this, TILE_DEFS);
+    generateTextures(this);
     this.scene.start('Overworld');
   }
 }

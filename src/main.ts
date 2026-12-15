@@ -2,10 +2,10 @@ import Phaser from 'phaser';
 import { BootScene } from './scenes/BootScene';
 import { OverworldScene } from './scenes/OverworldScene';
 
-new Phaser.Game({
+const game = new Phaser.Game({
   type: Phaser.AUTO,
   parent: 'game',
-  backgroundColor: '#070a12',
+  backgroundColor: '#0b101c',
   scale: {
     mode: Phaser.Scale.RESIZE,
     width: window.innerWidth,
@@ -16,3 +16,17 @@ new Phaser.Game({
   render: { antialias: true },
   scene: [BootScene, OverworldScene],
 });
+
+// Phaser polls for size changes and can miss one (seen when the window shrinks), leaving the
+// canvas at its old size. Watch the container directly instead.
+const container = document.getElementById('game')!;
+new ResizeObserver(() => {
+  if (!game.isBooted) return;
+  game.scale.getParentBounds();
+  game.scale.refresh();
+}).observe(container);
+
+if (import.meta.env.DEV) {
+  // For debugging from the console (and automated checks).
+  (window as unknown as { __game: Phaser.Game }).__game = game;
+}

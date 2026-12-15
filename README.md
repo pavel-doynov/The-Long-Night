@@ -24,7 +24,8 @@ src/
   systems/    pure logic: Grid, A* pathfinding, line of sight
   world/      map loading from data
   data/       JSON: tile definitions, handcrafted maps
-  render/     isometric math, placeholder textures drawn in code
+  render/     isometric math, canvas-drawn placeholder art, buildings, ground painter,
+              lighting, fog/snow, depth sorting, the witch's animation
   input/      turns mouse input into sim commands
   scenes/     Phaser scenes (Boot, Overworld)
 tests/        Vitest unit tests for the pure modules
