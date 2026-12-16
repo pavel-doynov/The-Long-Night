@@ -3,7 +3,7 @@ import { loadMap, type LevelMap, type MapData, type TileDef } from '../world/map
 import type { Actor } from './actor';
 import type { CombatDefs } from './defs';
 import { reveal } from './explore';
-import { World, type Lantern, type LevelTarget, type SimEvent } from './world';
+import { World, type Lantern, type LevelTarget, type PlayerSave, type SimEvent, type WorldSave } from './world';
 
 /** A place you can be: its world keeps going from where you left it. */
 export type Level = {
@@ -28,6 +28,24 @@ export interface SessionData {
   crypt: CryptDef;
 }
 
+/** Goes up when older saves can no longer be read. */
+export const SAVE_VERSION = 1;
+
+/** A whole playthrough as plain data. The seed rebuilds the levels; the rest is what has changed. */
+export interface SaveGame {
+  version: number;
+  seed: number;
+  clock: number;
+  /** Where she is, in words, for the title screen. */
+  place: string;
+  current: string;
+  x: number;
+  y: number;
+  respawn: { level: string; x: number; y: number };
+  player: PlayerSave;
+  levels: { key: string; left: number; explored: string; world: WorldSave }[];
+}
+
 /** Each level hands out ids from its own range, so items carried between them never clash. */
 const ID_RANGE = 1_000_000;
 
@@ -43,9 +61,9 @@ export class Session {
   current: Level;
   /** Seconds played. */
   clock = 0;
-  /** Where she rises after dying. */
   /** Tile she was on when the map was last filled in. */
   private lookedFrom = -1;
+  /** Where she rises after dying. */
   private respawn: { level: string; x: number; y: number };
 
   constructor(
@@ -56,6 +74,50 @@ export class Session {
     const [x, y] = (this.current.map as LevelMap).markers.spawn;
     this.player = this.current.world.addPlayer(x, y);
     this.respawn = { level: 'village', x, y };
+  }
+
+  save(): SaveGame {
+    const { player: p, current } = this;
+    // Saved while dead, she wakes at her last lantern.
+    const at = p.dead ? this.respawn : { level: current.key, x: p.x, y: p.y };
+    const level = this.levels.get(at.level)!;
+    return {
+      version: SAVE_VERSION,
+      seed: this.seed,
+      clock: this.clock,
+      place: level.subtitle ? `${level.title}, ${level.subtitle}` : level.title,
+      current: at.level,
+      x: at.x,
+      y: at.y,
+      respawn: { ...this.respawn },
+      player: { id: p.id, level: p.level, xp: p.xp, hp: p.dead ? 1 : p.hp / p.maxHp, mana: p.dead ? 1 : p.mana / p.maxMana, warmth: p.dead ? this.data.defs.warmth.max : p.warmth, inventory: structuredClone(p.inventory!) },
+      levels: [...this.levels.values()].map((l) => ({ key: l.key, left: l.left, explored: packBits(l.explored), world: l.world.save() })),
+    };
+  }
+
+  /** Pick up a saved game. Throws if it doesn't fit this version of the game. */
+  static restore(save: SaveGame, data: SessionData): Session {
+    if (save.version !== SAVE_VERSION) throw new Error(`Save version ${save.version} can't be read`);
+    const s = new Session(save.seed, data);
+    s.clock = save.clock;
+    for (const l of save.levels) {
+      const level = s.level(l.key);
+      level.left = l.left;
+      level.world.restore(l.world);
+      unpackBits(l.explored, level.explored);
+      level.exploredCount = level.explored.reduce((n, v) => n + v, 0);
+    }
+    const village = s.current.world;
+    village.restorePlayer(s.player, save.player);
+    village.respawnPoint = null;
+    s.respawn = { ...save.respawn };
+    if (save.current !== 'village') {
+      village.release(s.player);
+      s.current = s.level(save.current);
+    }
+    s.world.receive(s.player, save.x, save.y);
+    s.world.drainEvents();
+    return s;
   }
 
   get world(): World {
@@ -181,4 +243,19 @@ export class Session {
     for (const [x, y] of map.gifts) world.dropPresent(x + 0.5, y + 0.5, depth + 2, 'magic');
     return { kind: 'crypt', key: cryptKey(depth), title: crypt.name, subtitle: floor.title, world, map, depth, left: this.clock, explored: new Uint8Array(map.width * map.height), exploredCount: 0 };
   }
+}
+
+/** A row of 0s and 1s as short text: 6 to a character. */
+function packBits(bits: Uint8Array): string {
+  let out = '';
+  for (let i = 0; i < bits.length; i += 6) {
+    let v = 0;
+    for (let k = 0; k < 6; k++) v |= (bits[i + k] ?? 0) << k;
+    out += String.fromCharCode(48 + v);
+  }
+  return out;
+}
+
+function unpackBits(text: string, into: Uint8Array): void {
+  for (let i = 0; i < into.length; i++) into[i] = ((text.charCodeAt(Math.floor(i / 6)) - 48) >> (i % 6)) & 1;
 }

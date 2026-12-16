@@ -1,6 +1,6 @@
 {
   "max": 100,
-  "drain": 0.9,
+  "drain": 0.55,
   "low": 30,
   "slow": 0.82,
   "vulnerable": 1.25,

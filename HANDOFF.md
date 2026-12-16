@@ -258,6 +258,12 @@ A small piece of Region 1 that feels like Diablo.
 | 2026-12-15 | Frost Nova is cast on the move and doesn't interrupt walking or attacking; Ice Shard still takes a stand | The user uses it to get away from swarms |
 | 2026-12-15 | What looks low is low: shots and sight pass over cut-down crypt walls, water, lamps and lanterns, for enemies too. The Bishop's floor fire doesn't climb walls | Half walls looked passable but blocked shots |
 | 2026-12-15 | Attacking something out of reach walks to the nearest spot with a clear shot, not toward the enemy. Clicking water or a building goes to the near side | She used to cross the bridge to reach enemies on the other bank |
+| 2026-12-16 | Blizzard is learned at level 2 and Shatter at level 3. Like Frost Nova, they don't interrupt walking. Shatter does nothing (and costs nothing) unless something is frozen; freezing lasts 2 s (was 1.6) so there's time to use it | Gives early levels a point, and the combo is: chill, freeze, shatter |
+| 2026-12-16 | Each level: +8 health, +3 mana, +2% damage, and a full heal. Enemies she has outgrown give less. Highest level 20 | Simple, as section 8 asks. Numbers in `player.json` |
+| 2026-12-16 | A save is the seed plus what has changed since (about 2 KB): enemies left, loot on the ground, lit lanterns, the explored map, and her things. Enemies are saved as type and home, so balance changes reach old saves. Fights start over after loading | Small enough to write every 10 s and when the tab closes. Raise `SAVE_VERSION` when old saves can't be read any more |
+| 2026-12-16 | One save slot; a title screen with Continue and New game; Esc pauses. `?seed=` games are never saved | Browsers also need a click before they allow sound |
+| 2026-12-16 | Sounds are synthesised from recipes (`src/audio/recipes.ts`), each replaceable by a file | Placeholders, like the art |
+| 2026-12-16 | Balance: each floor down makes enemies 45% tougher (was 15%) and hit 32% harder (was 12%); the Bishop has 1600 health (was 780) and hits about two thirds harder (his own numbers and the deeper floor together). Warmth lasts about 3 minutes (was under 2). Checked with a bot that plays whole games (`tests/playthrough.test.ts`) | Playtest: she was too strong by the end of the crypt, and warmth drained quickly |
 | 2026-12-14 | **Claude does not commit.** The user makes every commit. This replaces "commit at the end of each sub-milestone" in section 9 | Keeps the GitHub contributors list clean |
 
 ## 11. Open questions for the user

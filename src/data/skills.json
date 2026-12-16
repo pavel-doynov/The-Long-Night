@@ -2,6 +2,7 @@
   "iceShard": {
     "name": "Ice Shard",
     "description": "Hurls a shard of ice. Chills what it hits.",
+    "level": 1,
     "mana": 0,
     "cooldown": 0,
     "windup": 0.12,
@@ -17,6 +18,7 @@
   "frostNova": {
     "name": "Frost Nova",
     "description": "A ring of frost bursts out around you, damaging and chilling everything it touches.",
+    "level": 1,
     "mana": 20,
     "cooldown": 4,
     "windup": 0.14,
@@ -28,5 +30,41 @@
     "speed": 13,
     "range": 3.4,
     "radius": 0
+  },
+  "blizzard": {
+    "name": "Blizzard",
+    "description": "Calls down a storm of ice where you point. It chills whatever stays in it until it freezes.",
+    "level": 2,
+    "mana": 30,
+    "cooldown": 9,
+    "windup": 0.2,
+    "duration": 0.5,
+    "damage": [3, 5],
+    "gear": 0.35,
+    "chill": 1,
+    "knockback": 0,
+    "kind": "storm",
+    "speed": 0,
+    "range": 9,
+    "radius": 2.4,
+    "lasts": 4,
+    "every": 0.5
+  },
+  "shatter": {
+    "name": "Shatter",
+    "description": "Every frozen enemy in sight explodes, hurting and chilling those around it.",
+    "level": 3,
+    "mana": 15,
+    "cooldown": 4,
+    "windup": 0.1,
+    "duration": 0.35,
+    "damage": [16, 24],
+    "chill": 0,
+    "knockback": 4,
+    "kind": "shatter",
+    "speed": 0,
+    "range": 9.5,
+    "radius": 2,
+    "burst": { "power": 0.6, "chill": 2 }
   }
 }

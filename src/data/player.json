@@ -9,5 +9,8 @@
   "speed": 4.2,
   "radius": 0.3,
   "respawnDelay": 1.5,
-  "respawnGuard": 2.5
+  "respawnGuard": 2.5,
+  "maxLevel": 20,
+  "xpCurve": [10, 25, 5],
+  "perLevel": { "hp": 8, "mana": 3, "damagePct": 2 }
 }

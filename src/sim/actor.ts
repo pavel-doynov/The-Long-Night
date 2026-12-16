@@ -65,6 +65,8 @@ export interface Actor {
   /** How fast it acts: 1 is normal. */
   haste: number;
   level: number;
+  /** Players: experience gathered towards the next level. */
+  xp: number;
   /** What makes it an elite, if it is one. */
   elite: EliteMod[];
   boss: boolean;
@@ -133,6 +135,7 @@ export function createActor(init: Required & Partial<Actor>): Actor {
     power: 1,
     haste: 1,
     level: 1,
+    xp: 0,
     elite: [],
     boss: false,
     summoned: false,

@@ -259,7 +259,7 @@ describe('chill and freeze', () => {
     for (let i = 2; i < FREEZE_STACKS; i++) chill();
     expect(e.frozen).toBeGreaterThan(0);
     expect(speedFactor(e)).toBe(0);
-    run(world, 2);
+    run(world, 2.2);
     expect(speedFactor(e)).toBe(1);
   });
 });

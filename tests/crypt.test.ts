@@ -438,11 +438,12 @@ function bot(world: World, p: Actor): void {
   world.enqueue({ type: 'attack', actorId: p.id, targetId: a.id });
 }
 
-/** Wear the best of what you'd typically have found by now. */
+/** Be as far along as you typically would be by now, wearing the best of what you found. */
 function gearUp(s: Session, presents: number, seed: number): void {
   const rng = new Rng(seed);
   const rank = { common: 0, magic: 1, rare: 2, legendary: 3 };
   const worth = (i?: Item) => (i ? rank[i.rarity] * 10 + (i.damage?.[1] ?? 0) * 3 + (i.armor ?? 0) : -1);
+  s.player.level = 6;
   const gear = s.player.inventory!.equipment;
   for (let n = 0; n < presents; n++) {
     const item = rollItem(rng, COMBAT_DEFS.loot, { id: 9e6 + n, level: 3 });

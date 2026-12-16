@@ -3,6 +3,7 @@ import { BootScene } from './scenes/BootScene';
 import { CryptScene } from './scenes/CryptScene';
 import { HudScene } from './scenes/HudScene';
 import { OverworldScene } from './scenes/OverworldScene';
+import { TitleScene } from './scenes/TitleScene';
 
 const game = new Phaser.Game({
   type: Phaser.AUTO,
@@ -17,7 +18,9 @@ const game = new Phaser.Game({
   disableContextMenu: true,
   // On laptops with two graphics chips, ask for the fast one.
   render: { antialias: true, powerPreference: 'high-performance' },
-  scene: [BootScene, OverworldScene, CryptScene, HudScene],
+  // Sounds are made and played by src/audio.
+  audio: { noAudio: true },
+  scene: [BootScene, TitleScene, OverworldScene, CryptScene, HudScene],
 });
 
 // Phaser polls for size changes and can miss one (seen when the window shrinks), leaving the

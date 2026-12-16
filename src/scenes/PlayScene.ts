@@ -1,4 +1,6 @@
 import Phaser from 'phaser';
+import { soundOf } from '../audio/events';
+import { sounds, type SoundName } from '../audio/Sounds';
 import { COMBAT_DEFS } from '../data';
 import { PlayerInput } from '../input/PlayerInput';
 import { CombatFx } from '../render/CombatFx';
@@ -13,6 +15,7 @@ import { LanternView } from '../render/LanternView';
 import { LightLayer, type Light } from '../render/LightLayer';
 import { LIGHT_HEIGHT, setAnchor } from '../render/textures';
 import { WitchView } from '../render/WitchView';
+import type { SaveStore } from '../save';
 import type { Level, Session } from '../sim/session';
 import { SIM_DT, type Actor, type Drop, type LevelTarget, type SimEvent, type World } from '../sim/world';
 import type { HudData, HudScene } from './HudScene';
@@ -44,6 +47,7 @@ export interface Look {
  */
 export abstract class PlayScene<L extends Level = Level> extends Phaser.Scene {
   protected session!: Session;
+  private store!: SaveStore;
   protected level!: L;
   protected world!: World;
   protected player!: Actor;
@@ -80,6 +84,10 @@ export abstract class PlayScene<L extends Level = Level> extends Phaser.Scene {
   private debugAt = 0;
 
   protected abstract readonly look: Look;
+  /** What you hear when nothing happens. */
+  protected abstract readonly ambience: SoundName;
+  /** What her steps sound like. */
+  protected abstract readonly step: SoundName;
   /** Place everything that never moves. */
   protected abstract buildScenery(): void;
   /** Weather, dust and so on. */
@@ -92,6 +100,9 @@ export abstract class PlayScene<L extends Level = Level> extends Phaser.Scene {
 
   create(): void {
     this.session = this.registry.get('session') as Session;
+    this.store = this.registry.get('save') as SaveStore;
+    this.store.write();
+    sounds.ambience(this.ambience);
     this.level = this.session.current as L;
     this.world = this.level.world;
     this.player = this.session.player;
@@ -181,6 +192,7 @@ export abstract class PlayScene<L extends Level = Level> extends Phaser.Scene {
         this.onSimEvent(e);
       }
     }
+    this.store.tick(dt);
     const alpha = Math.min(1, this.accumulator / SIM_DT);
 
     const a = this.player;
@@ -224,6 +236,7 @@ export abstract class PlayScene<L extends Level = Level> extends Phaser.Scene {
   /** Fade out, move the player, and start the scene for wherever she is now. */
   private leave(to: LevelTarget): void {
     this.leaving = true;
+    sounds.play(to.at === 'stairs' ? 'stairs' : 'travel');
     this.cameras.main.fadeOut(LEAVE_MS, 4, 6, 14);
     this.time.delayedCall(LEAVE_MS + 20, () => {
       this.session.go(to);
@@ -266,10 +279,13 @@ export abstract class PlayScene<L extends Level = Level> extends Phaser.Scene {
   /** Turn what happened in the simulation into things to see. */
   private onSimEvent(e: SimEvent): void {
     const view = 'actorId' in e ? this.enemyViews.get(e.actorId) : undefined;
+    const heard = soundOf(e, this.player.id, view?.actor.type);
+    if (heard) this.hear(heard.name, 'x' in e ? e : (view?.actor ?? this.player), heard.rate);
+    if (e.type === 'lanternLit' || e.type === 'levelUp' || e.type === 'pickup' || e.type === 'bossDead') this.store.soon();
     switch (e.type) {
       case 'castStart': {
         const def = COMBAT_DEFS.skills[e.skill];
-        this.witch.cast(def.kind === 'nova' ? 'raise' : 'thrust', def.windup / e.speed, def.duration / e.speed);
+        this.witch.cast(def.kind === 'projectile' ? 'thrust' : 'raise', def.windup / e.speed, def.duration / e.speed);
         break;
       }
       case 'impact':
@@ -277,6 +293,23 @@ export abstract class PlayScene<L extends Level = Level> extends Phaser.Scene {
         break;
       case 'nova':
         this.fx.nova(e.x, e.y, e.range, e.speed);
+        break;
+      case 'storm':
+        this.fx.storm(e.x, e.y, e.radius, e.seconds);
+        break;
+      case 'shatter':
+        this.fx.shatter(e.x, e.y, view?.art.middle ?? 24, e.radius);
+        break;
+      case 'levelUp':
+        this.fx.levelUp(this.player.x, this.player.y);
+        this.hud.onLevelUp(e.level, e.learned);
+        break;
+      case 'unknownSkill':
+        this.hud.say(`You'll learn ${COMBAT_DEFS.skills[e.skill].name} at level ${COMBAT_DEFS.skills[e.skill].level}`, '#c9d4ec');
+        break;
+      case 'nothingFrozen':
+        this.hud.onNotReady('shatter');
+        this.hud.say('Nothing is frozen', '#a8dcff', 1.2);
         break;
       case 'hit': {
         const s = worldToScreen(e.x, e.y);
@@ -382,8 +415,16 @@ export abstract class PlayScene<L extends Level = Level> extends Phaser.Scene {
       case 'unwrapStart':
       case 'leave':
       case 'rise':
-        break; // sounds come in M1.7; leaving is handled by the session
+        break; // only heard, or handled by the session
     }
+  }
+
+  /** Play a sound from a place in the world: quieter further off, and from the right side. */
+  private hear(name: SoundName, at: { x: number; y: number }, rate = 1): void {
+    const a = this.player;
+    const side = (at.x - a.x - (at.y - a.y)) / 14;
+    const d = Math.hypot(at.x - a.x, at.y - a.y);
+    sounds.play(name, { pan: Phaser.Math.Clamp(side, -0.8, 0.8), gain: 1 / (1 + (d / 9) ** 2), rate });
   }
 
   // -- Enemies ----------------------------------------------------------------------------------
@@ -485,6 +526,7 @@ export abstract class PlayScene<L extends Level = Level> extends Phaser.Scene {
   }
 
   private footstep(side: -1 | 1): void {
+    sounds.play(this.step, { rate: side < 0 ? 0.94 : 1.04 });
     const a = this.player;
     const strength = this.footprintAlpha(a.x, a.y);
     if (strength <= 0) return;

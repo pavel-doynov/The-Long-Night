@@ -349,6 +349,134 @@ export class CombatFx {
     this.shake(0.4);
   }
 
+  // -- Blizzard and Shatter ---------------------------------------------------------------------
+
+  /** Icicles rain down over an area while snow whips around it. */
+  storm(x: number, y: number, radius: number, seconds: number): void {
+    const { scene } = this;
+    const s = worldToScreen(x, y);
+    const ms = seconds * 1000;
+    const rx = radius * CIRCLE_X;
+    const ry = radius * CIRCLE_Y;
+    const sx = (rx * 2) / 320;
+    const sy = (ry * 2) / 160;
+    const decal = scene.add.image(s.x, s.y, 'frost_decal').setDepth(this.depths.groundFx - 0.4).setScale(sx * 0.5, sy * 0.5).setAlpha(0);
+    scene.tweens.add({ targets: decal, scaleX: sx * 1.05, scaleY: sy * 1.05, alpha: 0.95, duration: 500, ease: 'Sine.easeOut' });
+    scene.tweens.add({ targets: decal, alpha: 0, delay: ms + 500, duration: 1600, onComplete: () => decal.destroy() });
+    const edge = scene.add.image(s.x, s.y, 'nova_wave').setTint(0x9fdcff).setBlendMode(Phaser.BlendModes.ADD).setDepth(this.depths.groundFx).setScale(sx, sy).setAlpha(0);
+    scene.tweens.add({ targets: edge, alpha: { from: 0.2, to: 0.45 }, duration: 420, yoyo: true, repeat: Math.ceil(ms / 840) - 1, onComplete: () => edge.destroy() });
+
+    const area = new Phaser.Geom.Ellipse(0, 0, rx * 1.9, ry * 1.9);
+    const zone = { type: 'random', source: area as unknown as Phaser.Types.GameObjects.Particles.RandomZoneSource, quantity: 1 } as const;
+    const over = this.depthFor(x, y) + 2;
+    // Mist that thickens the air, and snow driven through it in long streaks.
+    const mist = scene.add
+      .particles(s.x + 26, s.y - 34, 'puff', {
+        emitZone: zone,
+        frequency: 45,
+        lifespan: { min: 700, max: 1200 },
+        speedX: { min: -80, max: -30 },
+        speedY: { min: -6, max: 14 },
+        scale: { start: 1.6, end: 3.4 },
+        alpha: { onEmit: () => 0, onUpdate: (_p, _k, t) => Math.sin(t * Math.PI) * 0.2 },
+        tint: 0xbfe2ff,
+        blendMode: Phaser.BlendModes.ADD,
+      })
+      .setDepth(over);
+    const wind = { x: -330, y: 190 };
+    const snow = scene.add
+      .particles(s.x + 60, s.y - 84, 'snowflake', {
+        emitZone: zone,
+        frequency: 4,
+        quantity: 1,
+        lifespan: { min: 260, max: 460 },
+        speedX: { min: wind.x * 1.25, max: wind.x * 0.8 },
+        speedY: { min: wind.y * 0.8, max: wind.y * 1.25 },
+        rotate: Phaser.Math.RadToDeg(Math.atan2(wind.y, wind.x)),
+        scaleX: { min: 0.9, max: 2 },
+        scaleY: { min: 0.12, max: 0.24 },
+        alpha: { onEmit: () => 0, onUpdate: (_p, _k, t) => Math.sin(t * Math.PI) * 0.95 },
+        tint: [0xffffff, 0xd2ecff, 0xa9dcff],
+        blendMode: Phaser.BlendModes.ADD,
+      })
+      .setDepth(over + 0.1);
+    const light = this.lights.add({ x, y, z: 20, color: 0xb4e0ff, radius: rx * 1.7, intensity: 0 });
+    scene.tweens.add({ targets: light, intensity: 0.95, duration: 300 });
+
+    const gap = 30;
+    scene.time.addEvent({
+      delay: gap,
+      repeat: Math.floor((ms - 150) / gap),
+      callback: () => {
+        const a = Math.random() * Math.PI * 2;
+        const r = Math.sqrt(Math.random()) * radius * 0.95;
+        this.icicle(x + Math.cos(a) * r, y + Math.sin(a) * r);
+      },
+    });
+    scene.time.delayedCall(ms, () => {
+      snow.stop();
+      mist.stop();
+      scene.tweens.add({ targets: light, intensity: 0, duration: 500, onComplete: () => this.lights.remove(light) });
+      scene.time.delayedCall(1300, () => {
+        snow.destroy();
+        mist.destroy();
+      });
+    });
+  }
+
+  private icicle(x: number, y: number): void {
+    const s = worldToScreen(x, y);
+    const size = Phaser.Math.FloatBetween(0.75, 1.35);
+    const img = this.scene.add.image(s.x + 62, s.y - 210, 'shard').setRotation(Math.atan2(206, -62)).setScale(size).setAlpha(0.45).setDepth(this.depthFor(x, y) + 0.004);
+    this.scene.tweens.add({
+      targets: img,
+      x: s.x,
+      y: s.y - 4,
+      alpha: 1,
+      duration: 190,
+      ease: 'Quad.easeIn',
+      onComplete: () => {
+        img.destroy();
+        this.chips.explode(2, s.x, s.y - 4);
+        this.sparkle.explode(2, s.x, s.y - 4);
+      },
+    });
+  }
+
+  /** A frozen enemy goes off like glass. */
+  shatter(x: number, y: number, height: number, radius: number): void {
+    const { scene } = this;
+    const s = worldToScreen(x, y);
+    this.chips.explode(34, s.x, s.y - height);
+    this.chunks.explode(10, s.x, s.y - height);
+    this.sparkle.explode(20, s.x, s.y - height);
+    const sx = (radius * CIRCLE_X * 2) / 320;
+    const sy = (radius * CIRCLE_Y * 2) / 160;
+    const ring = scene.add.image(s.x, s.y, 'nova_wave').setBlendMode(Phaser.BlendModes.ADD).setDepth(this.depths.groundFx).setScale(sx * 0.2, sy * 0.2);
+    scene.tweens.add({ targets: ring, scaleX: sx, scaleY: sy, duration: 190, ease: 'Quad.easeOut' });
+    scene.tweens.add({ targets: ring, alpha: 0, delay: 130, duration: 220, onComplete: () => ring.destroy() });
+    // Splinters fly out along the ground.
+    for (let i = 0; i < 9; i++) {
+      const a = (i / 9) * Math.PI * 2 + Math.random() * 0.5;
+      const to = worldToScreen(x + Math.cos(a) * radius, y + Math.sin(a) * radius);
+      const bit = scene.add.image(s.x, s.y - height, 'shard').setScale(0.6).setRotation(Math.atan2(to.y - s.y, to.x - s.x)).setDepth(this.depthFor(x, y) + 0.01);
+      scene.tweens.add({ targets: bit, x: to.x, y: to.y - height * 0.6, alpha: 0, duration: 230, ease: 'Quad.easeOut', onComplete: () => bit.destroy() });
+    }
+    this.flash(x, y, height, 0xdff4ff, radius * 95, 1, 260);
+    this.shake(0.3);
+  }
+
+  /** Light pours down on her as she grows stronger. */
+  levelUp(x: number, y: number): void {
+    const { scene } = this;
+    const s = worldToScreen(x, y);
+    for (const [tint, width, ms] of [[0xffd27a, 0.5, 1100], [0xfff6dc, 0.22, 800]] as const) {
+      const beam = scene.add.image(s.x, s.y + 12, 'light').setOrigin(0.5, 0.86).setTint(tint).setBlendMode(Phaser.BlendModes.ADD).setDepth(this.depthFor(x, y) + 0.01).setScale(width * 0.3, 2.2).setAlpha(0);
+      scene.tweens.add({ targets: beam, scaleX: width, alpha: 0.95, duration: 160, yoyo: true, hold: ms * 0.35, ease: 'Quad.easeOut', onComplete: () => beam.destroy() });
+    }
+    this.ignite(x, y, 34, 3.2);
+  }
+
   // -- Enemies ----------------------------------------------------------------------------------
 
   freeze(x: number, y: number, height: number): void {

@@ -3,7 +3,7 @@ import type { Actor } from './actor';
 /** Stacks of chill that freeze a target solid. */
 export const FREEZE_STACKS = 6;
 const CHILL_SECONDS = 3;
-const FREEZE_SECONDS = 1.6;
+const FREEZE_SECONDS = 2;
 
 /** Share of normal speed left after chill and freezing. */
 export function speedFactor(a: Actor): number {

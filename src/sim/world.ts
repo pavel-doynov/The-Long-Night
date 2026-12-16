@@ -7,6 +7,7 @@ import type { BlastDef, CombatDefs, ShotDef, SkillDef, SkillId, SpawnGroup } fro
 import { addToBag, createInventory, defaultSlot, findItem, moveItem, SLOT_IDS, type Destination, type Inventory, type SlotId } from './inventory';
 import { plainItem, rollItem, rollRarity, type Item, type Rarity } from './items';
 import { face, followPath, halt, separate, tickKnockback } from './movement';
+import { xpFor, xpToNext } from './progress';
 import { Rng } from './rng';
 import { armorFactor, sumStats } from './stats';
 import { applyChill, tickStatus } from './status';
@@ -37,8 +38,8 @@ const STAIRS_REACH = 1.2;
 /** Warmth regained per second where there is no cold. */
 const INDOOR_WARMTH = 5;
 /** Enemies get this much tougher, and hit this much harder, per floor of the crypt. */
-const DEPTH_HP = 0.15;
-const DEPTH_POWER = 0.12;
+const DEPTH_HP = 0.45;
+const DEPTH_POWER = 0.32;
 /** Fresh drops can't be touched until they've landed. */
 const LAND_SECONDS = 0.45;
 export const UNWRAP_SECONDS = 0.5;
@@ -110,6 +111,13 @@ export type SimEvent =
   | { type: 'noMana'; actorId: number }
   /** Asked for while it was still cooling down. */
   | { type: 'notReady'; actorId: number; skill: SkillId }
+  /** Asked for before she has learned it. */
+  | { type: 'unknownSkill'; actorId: number; skill: SkillId }
+  /** Shatter, with nothing to shatter. */
+  | { type: 'nothingFrozen'; actorId: number }
+  | { type: 'storm'; x: number; y: number; radius: number; seconds: number }
+  | { type: 'shatter'; actorId: number; x: number; y: number; radius: number }
+  | { type: 'levelUp'; actorId: number; level: number; learned: SkillId[] }
   | { type: 'unwrapStart'; dropId: number }
   | { type: 'unwrapped'; dropId: number; rarity: Rarity; x: number; y: number }
   | { type: 'coins'; actorId: number; amount: number; x: number; y: number }
@@ -203,6 +211,30 @@ export interface Exit {
   to: LevelTarget;
 }
 
+export interface PlayerSave {
+  id: number;
+  level: number;
+  xp: number;
+  /** Shares of full. */
+  hp: number;
+  mana: number;
+  warmth: number;
+  inventory: Inventory;
+}
+
+/** What a level needs to remember beyond what its seed already says. Enemies are saved as if back home. */
+export interface WorldSave {
+  nextId: number;
+  rng: number;
+  lootRng: number;
+  missedPresents: number;
+  /** Keys of the lanterns that burn. */
+  lit: string[];
+  enemies: { id: number; type: string; x: number; y: number; group: number; elite?: EliteMod[]; name?: string }[];
+  packs: { alive: number; empty: number }[];
+  drops: { id: number; kind: Drop['kind']; x: number; y: number; amount: number; item: Item | null }[];
+}
+
 interface NovaRing {
   ownerId: number;
   skill: SkillId;
@@ -210,6 +242,16 @@ interface NovaRing {
   y: number;
   r: number;
   hit: Set<number>;
+}
+
+/** A blizzard, hitting everything under it at intervals. */
+interface Storm {
+  ownerId: number;
+  skill: SkillId;
+  x: number;
+  y: number;
+  left: number;
+  next: number;
 }
 
 interface Pack {
@@ -271,6 +313,7 @@ export class World {
   private events: SimEvent[] = [];
   private novas: NovaRing[] = [];
   private blasts: Blast[] = [];
+  private storms: Storm[] = [];
   private readonly packs: Pack[] = [];
   /** Loot has its own dice, so what drops never changes how a fight plays out. */
   private readonly lootRng: Rng;
@@ -380,8 +423,15 @@ export class World {
     const e = this.defs.elites;
     const pool = Object.keys(e.mods) as EliteMod[];
     const count = this.rng.chance(e.secondModChance) ? 2 : 1;
-    for (let i = 0; i < count; i++) a.elite.push(pool.splice(this.rng.int(0, pool.length - 1), 1)[0]);
-    a.name = `${this.rng.pick(e.names)} ${e.mods[a.elite[0]].label}`;
+    const mods: EliteMod[] = [];
+    for (let i = 0; i < count; i++) mods.push(pool.splice(this.rng.int(0, pool.length - 1), 1)[0]);
+    this.makeElite(a, mods, `${this.rng.pick(e.names)} ${e.mods[mods[0]].label}`);
+  }
+
+  private makeElite(a: Actor, mods: EliteMod[], name: string): void {
+    const e = this.defs.elites;
+    a.elite = mods;
+    a.name = name;
     a.hp = a.maxHp = Math.round(a.maxHp * e.hp);
     a.power *= e.power;
     a.mass *= 2;
@@ -401,6 +451,7 @@ export class World {
     this.projectiles.clear();
     this.novas = [];
     this.blasts = [];
+    this.storms = [];
     this.queue = [];
     this.respawnPoint = null;
     for (const b of this.actors.values()) if (b.ai && b.ai.mode !== 'idle') sendHome(b);
@@ -427,6 +478,61 @@ export class World {
       this.place(b, b.ai.homeX, b.ai.homeY);
     }
     if (this.packsReturn) this.stepPacks(0);
+  }
+
+  save(): WorldSave {
+    const enemies: WorldSave['enemies'] = [];
+    for (const a of this.actors.values()) {
+      if (a.kind !== 'enemy' || a.summoned) continue;
+      const { homeX, homeY, group } = a.ai!;
+      enemies.push({ id: a.id, type: a.type, x: homeX, y: homeY, group, ...(a.elite.length > 0 && { elite: [...a.elite], name: a.name }) });
+    }
+    return {
+      nextId: this.nextId,
+      rng: this.rng.state,
+      lootRng: this.lootRng.state,
+      missedPresents: this.missedPresents,
+      lit: [...this.lanterns.values()].filter((l) => l.lit).map((l) => l.key),
+      enemies,
+      packs: this.packs.map(({ alive, empty }) => ({ alive, empty: Math.round(empty) })),
+      // A present being opened is wrapped again.
+      drops: [...this.drops.values()].map(({ id, kind, x, y, amount, item }) => ({ id, kind, x, y, amount, item })),
+    };
+  }
+
+  /** Put a freshly made level back the way it was saved. */
+  restore(s: WorldSave): void {
+    for (const a of [...this.actors.values()]) if (a.kind === 'enemy') this.actors.delete(a.id);
+    for (const e of s.enemies) {
+      const a = this.addEnemy(e.type, e.x, e.y, e.group);
+      this.actors.delete(a.id);
+      a.id = e.id;
+      this.actors.set(a.id, a);
+      if (e.elite) this.makeElite(a, [...e.elite], e.name!);
+    }
+    for (const [i, p] of this.packs.entries()) Object.assign(p, s.packs[i]);
+    for (const l of this.lanterns.values()) if (s.lit.includes(l.key) && !l.lit) this.lightLantern(l);
+    this.drops.clear();
+    for (const d of s.drops) this.drops.set(d.id, { ...d, fromX: d.x, fromY: d.y, age: 99, opening: null });
+    this.missedPresents = s.missedPresents;
+    this.nextId = s.nextId;
+    this.rng.state = s.rng;
+    this.lootRng.state = s.lootRng;
+  }
+
+  /** Give a new player everything a saved one had. */
+  restorePlayer(p: Actor, s: PlayerSave): void {
+    this.actors.delete(p.id);
+    p.id = s.id;
+    this.actors.set(p.id, p);
+    p.level = s.level;
+    p.xp = s.xp;
+    p.inventory = structuredClone(s.inventory);
+    this.refreshStats(p);
+    p.hp = Math.max(1, p.maxHp * s.hp);
+    p.mana = p.maxMana * s.mana;
+    p.warmth = s.warmth;
+    p.guard = this.defs.player.respawnGuard;
   }
 
   /** Register packs of enemies. They respawn some time after being wiped out. */
@@ -494,6 +600,7 @@ export class World {
     separate(this.grid, actors);
     this.stepProjectiles(dt);
     this.stepNovas(dt);
+    this.stepStorms(dt);
     this.stepBlasts(dt);
     this.stepDrops(dt);
     this.stepPacks(dt);
@@ -538,7 +645,10 @@ export class World {
       this.actors.delete(a.id);
       const pack = this.packs.find((p) => p.group === a.ai!.group);
       if (pack && !a.summoned) pack.alive--;
-      if (!a.summoned) this.dropLoot(a);
+      if (!a.summoned) {
+        this.dropLoot(a);
+        this.grantXp(a);
+      }
       if (a.boss) {
         // Everything he called up dies with him.
         for (const b of [...this.actors.values()]) if (b.summoned && b.ai?.group === a.ai!.group) this.kill(b);
@@ -547,6 +657,31 @@ export class World {
         this.emit({ type: 'bossDead', actorId: a.id, x: a.x, y: a.y });
       }
     }
+  }
+
+  // -- Experience -------------------------------------------------------------------------------
+
+  /** Everyone still standing learns from a kill. */
+  private grantXp(foe: Actor): void {
+    const worth = this.defs.enemies[foe.type].xp * (foe.elite.length > 0 ? this.defs.elites.xp : 1);
+    for (const p of this.actors.values()) if (p.kind === 'player' && !p.dead) this.gainXp(p, xpFor(worth, foe.level, p.level));
+  }
+
+  gainXp(p: Actor, amount: number): void {
+    const d = this.defs.player;
+    const before = p.level;
+    p.xp += amount;
+    while (p.level < d.maxLevel && p.xp >= xpToNext(d, p.level)) {
+      p.xp -= xpToNext(d, p.level);
+      p.level++;
+    }
+    if (p.level >= d.maxLevel) p.xp = 0;
+    if (p.level === before) return;
+    this.refreshStats(p);
+    p.hp = p.maxHp;
+    p.mana = p.maxMana;
+    const learned = (Object.keys(this.defs.skills) as SkillId[]).filter((id) => this.defs.skills[id].level > before && this.defs.skills[id].level <= p.level);
+    this.emit({ type: 'levelUp', actorId: p.id, level: p.level, learned });
   }
 
   // -- Cold and lanterns ------------------------------------------------------------------------
@@ -738,16 +873,18 @@ export class World {
     } else this.emit({ type: 'bagFull', actorId: a.id });
   }
 
-  /** Recalculate everything that depends on worn items. */
+  /** Recalculate everything that depends on level and worn items. */
   private refreshStats(a: Actor): void {
     const d = this.defs.player;
     const worn = a.inventory!.equipment;
     a.stats = sumStats(SLOT_IDS.map((s) => worn[s]));
+    const gained = a.level - 1;
+    a.stats.damagePct += d.perLevel.damagePct * gained;
     // Keep the same share of health and mana, so swapping gear can't be used to heal.
     const hp = a.hp / a.maxHp;
     const mana = a.mana / a.maxMana;
-    a.maxHp = d.hp + a.stats.maxHp;
-    a.maxMana = d.mana + a.stats.maxMana;
+    a.maxHp = d.hp + d.perLevel.hp * gained + a.stats.maxHp;
+    a.maxMana = d.mana + d.perLevel.mana * gained + a.stats.maxMana;
     a.hp = a.maxHp * hp;
     a.mana = a.maxMana * mana;
     a.speed = d.speed * (1 + a.stats.moveSpeed / 100);
@@ -833,12 +970,22 @@ export class World {
       this.startCast(a, skill, x, y);
       return;
     }
+    const def = this.defs.skills[skill];
+    if (a.level < def.level) {
+      this.emit({ type: 'unknownSkill', actorId: a.id, skill });
+      return;
+    }
     const wait = a.cooldowns[skill] ?? 0;
     if (wait > QUEUE_SECONDS) {
       this.emit({ type: 'notReady', actorId: a.id, skill });
       return;
     }
-    if (a.mana >= this.defs.skills[skill].mana && (wait > 0 || a.frozen > 0 || (a.cast && !a.cast.fired))) {
+    // Don't let it go to waste.
+    if (def.kind === 'shatter' && this.frozenNear(a, def).length === 0) {
+      this.emit({ type: 'nothingFrozen', actorId: a.id });
+      return;
+    }
+    if (a.mana >= def.mana && (wait > 0 || a.frozen > 0 || (a.cast && !a.cast.fired))) {
       a.queued = { skill, x, y, left: QUEUE_SECONDS };
       return;
     }
@@ -857,12 +1004,12 @@ export class World {
     a.mana -= def.mana;
     a.cooldowns[skill] = def.cooldown * (def.kind === 'nova' ? 1 - Math.min(75, a.stats.novaCooldown) / 100 : 1);
     a.cast = { skill, x, y, time: 0, fired: false };
-    // A nova bursts out around her, so she carries on with whatever she was doing. A throw takes a stand.
+    // Only a throw takes a stand. Anything else she casts without breaking stride.
     if (def.kind === 'projectile') {
       a.path = [];
       a.attackTarget = a.interactTarget = null;
       face(a, x, y);
-    }
+    } else if (def.kind === 'storm' && !a.moving) face(a, x, y);
     this.emit({ type: 'castStart', actorId: a.id, skill, speed: castSpeed(a) });
     return true;
   }
@@ -929,6 +1076,16 @@ export class World {
       this.emit({ type: 'nova', x: a.x, y: a.y, range: def.range, speed: def.speed });
       return;
     }
+    if (def.kind === 'storm') {
+      const at = this.stormSpot(a, x, y, def.range);
+      this.storms.push({ ownerId: a.id, skill, ...at, left: def.lasts!, next: 0.2 });
+      this.emit({ type: 'storm', ...at, radius: def.radius, seconds: def.lasts! });
+      return;
+    }
+    if (def.kind === 'shatter') {
+      this.shatter(a, def);
+      return;
+    }
     const d = Math.hypot(x - a.x, y - a.y);
     const dirX = d > 1e-6 ? (x - a.x) / d : a.dirX;
     const dirY = d > 1e-6 ? (y - a.y) / d : a.dirY;
@@ -957,6 +1114,60 @@ export class World {
         pierce: a.stats.pierce,
         hit: new Set(),
       });
+    }
+  }
+
+  /** As near to the asked-for spot as she can reach and see. */
+  private stormSpot(a: Actor, x: number, y: number, range: number): { x: number; y: number } {
+    const d = Math.hypot(x - a.x, y - a.y);
+    if (d < 1e-6) return { x: a.x, y: a.y };
+    for (let r = Math.min(d, range); r > 0; r -= 0.25) {
+      const at = { x: a.x + ((x - a.x) / d) * r, y: a.y + ((y - a.y) / d) * r };
+      if (hasLineOfSight(this.sight, a, at)) return at;
+    }
+    return { x: a.x, y: a.y };
+  }
+
+  private stepStorms(dt: number): void {
+    for (const s of this.storms) {
+      const def = this.defs.skills[s.skill];
+      s.left -= dt;
+      s.next -= dt;
+      if (s.next > 0) continue;
+      s.next += def.every!;
+      for (const t of [...this.actors.values()]) {
+        if (t.kind !== 'enemy' || t.dead || Math.hypot(t.x - s.x, t.y - s.y) > def.radius + t.radius) continue;
+        if (hasLineOfSight(this.sight, s, t)) this.strikeWith(s.ownerId, def, t, s.x, s.y);
+      }
+    }
+    this.storms = this.storms.filter((s) => s.left > 0);
+  }
+
+  private frozenNear(a: Actor, def: SkillDef): Actor[] {
+    return [...this.actors.values()].filter(
+      (t) => t.kind === 'enemy' && t.frozen > 0 && Math.hypot(t.x - a.x, t.y - a.y) <= def.range && hasLineOfSight(this.sight, a, t),
+    );
+  }
+
+  /** Everything frozen goes off at once: hard on itself, and hard on its neighbours. */
+  private shatter(a: Actor, def: SkillDef): void {
+    const frozen = this.frozenNear(a, def);
+    if (frozen.length === 0) {
+      // They thawed while she raised her staff, so it costs nothing.
+      a.mana = Math.min(a.maxMana, a.mana + def.mana);
+      a.cooldowns.shatter = 0;
+      this.emit({ type: 'nothingFrozen', actorId: a.id });
+      return;
+    }
+    for (const t of frozen) this.emit({ type: 'shatter', actorId: t.id, x: t.x, y: t.y, radius: def.radius });
+    for (const t of frozen) {
+      const { x, y } = t;
+      this.strikeWith(a.id, def, t, a.x, a.y);
+      t.frozen = 0;
+      for (const o of [...this.actors.values()]) {
+        if (o === t || o.kind !== 'enemy' || o.dead || Math.hypot(o.x - x, o.y - y) > def.radius + o.radius) continue;
+        if (hasLineOfSight(this.sight, { x, y }, o)) this.strikeWith(a.id, def, o, x, y, def.burst!.power, def.burst!.chill);
+      }
     }
   }
 
@@ -1005,13 +1216,13 @@ export class World {
   }
 
   /** Land a spell on an enemy, with everything the caster's gear adds. */
-  private strikeWith(ownerId: number, def: SkillDef, target: Actor, fromX: number, fromY: number, power = 1): void {
+  private strikeWith(ownerId: number, def: SkillDef, target: Actor, fromX: number, fromY: number, power = 1, chill = def.chill): void {
     const owner = this.actors.get(ownerId);
     const s = owner?.stats;
+    if (target.dead) return;
     let amount = this.roll(def.damage);
-    let chill = def.chill;
     if (s) {
-      amount += this.roll([s.weaponMin, s.weaponMax]) + s.coldDamage;
+      amount += (this.roll([s.weaponMin, s.weaponMax]) + s.coldDamage) * (def.gear ?? 1);
       amount *= 1 + s.damagePct / 100;
       if (target.frozen > 0) amount *= 1 + s.frozenDamage / 100;
       if (s.chillChance > 0 && this.rng.chance(s.chillChance / 100)) chill *= 2;

@@ -65,6 +65,7 @@ export class InventoryPanel {
   private readonly marks: Phaser.GameObjects.Graphics;
   private readonly statTexts: Phaser.GameObjects.Text[] = [];
   private readonly coins: Phaser.GameObjects.Text;
+  private readonly title: Phaser.GameObjects.Text;
   private held: Held | null = null;
   private version = -1;
   /** An item that has just been put down, hidden until the sim confirms where it went. */
@@ -81,7 +82,7 @@ export class InventoryPanel {
     drawBackground(scene);
     this.marks = scene.add.graphics();
     this.items = scene.add.container(0, 0);
-    const title = scene.add.text(WIDTH / 2, 20, 'Belongings', { fontFamily: FONT, fontSize: '19px', color: '#f3dfb0' }).setOrigin(0.5);
+    this.title = scene.add.text(WIDTH / 2, 20, '', { fontFamily: FONT, fontSize: '19px', color: '#f3dfb0' }).setOrigin(0.5);
     const close = scene.add.text(WIDTH - 20, 20, '✕', { fontFamily: FONT, fontSize: '18px', color: '#c9a45c' }).setOrigin(0.5);
     const coin = scene.add.image(MARGIN + 10, HEIGHT - 24, 'coin').setDisplaySize(20, 20);
     this.coins = scene.add.text(MARGIN + 26, HEIGHT - 24, '', { fontFamily: FONT, fontSize: '15px', color: '#ffdf94' }).setOrigin(0, 0.5);
@@ -89,7 +90,7 @@ export class InventoryPanel {
       .text(WIDTH - MARGIN, HEIGHT - 24, 'Right click: wear or take off', { fontFamily: FONT, fontSize: '12px', color: '#8f9abb' })
       .setOrigin(1, 0.5);
     this.root = scene.add
-      .container(0, 0, [scene.add.image(0, 0, 'inventory_panel').setOrigin(0).setDisplaySize(WIDTH, HEIGHT), title, close, this.marks, this.items, coin, this.coins, help])
+      .container(0, 0, [scene.add.image(0, 0, 'inventory_panel').setOrigin(0).setDisplaySize(WIDTH, HEIGHT), this.title, close, this.marks, this.items, coin, this.coins, help])
       .setDepth(depth)
       .setVisible(false);
     for (let i = 0; i < 6; i++) {
@@ -300,6 +301,7 @@ export class InventoryPanel {
   }
 
   private refreshNumbers(): void {
+    this.title.setText(`${this.player.name}  ·  Level ${this.player.level}`);
     this.coins.setText(`${this.player.inventory!.coins} chocolate coins`);
     summary(this.player, this.defs).forEach(([label, value], i) => {
       this.statTexts[i * 2].setText(label);

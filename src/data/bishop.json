@@ -4,7 +4,7 @@
   "rageBelow": 0.5,
   "rageHaste": 1.35,
   "keepDistance": 4.5,
-  "volley": { "windup": 0.65, "recover": 0.45, "cooldown": 2.6, "count": 5, "rageCount": 7, "spread": 0.95, "damage": [8, 12], "speed": 6.2, "radius": 0.28, "range": 12 },
+  "volley": { "windup": 0.65, "recover": 0.45, "cooldown": 2.6, "count": 5, "rageCount": 7, "spread": 0.95, "damage": [10, 15], "speed": 6.2, "radius": 0.28, "range": 12 },
   "summon": { "windup": 1.0, "recover": 0.4, "cooldown": 11, "count": [2, 3] },
-  "wave": { "windup": 0.95, "recover": 0.7, "cooldown": 6, "count": 5, "spread": 1.9, "damage": [13, 18], "speed": 5, "radius": 0.5, "range": 11 }
+  "wave": { "windup": 0.95, "recover": 0.7, "cooldown": 6, "count": 5, "spread": 1.9, "damage": [17, 23], "speed": 5, "radius": 0.5, "range": 11 }
 }

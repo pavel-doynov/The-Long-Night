@@ -1,6 +1,7 @@
 {
   "hp": 2.6,
   "power": 1.25,
+  "xp": 3,
   "secondModChance": 0.35,
   "names": ["Grimwail", "Hollowtooth", "Old Marrow", "Rattlejaw", "Sexton Crake", "Weeping Nell", "Blackwick", "Cinderlip", "Mother Rime", "Gallow Tom", "Pale Osric", "Nightchoir"],
   "mods": {

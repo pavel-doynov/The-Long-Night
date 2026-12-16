@@ -4,34 +4,46 @@ import type { BishopDefs } from './bishop';
 import type { WarmthDefs } from './cold';
 import type { LootDefs } from './items';
 
-export type SkillId = 'iceShard' | 'frostNova';
+export type SkillId = 'iceShard' | 'frostNova' | 'blizzard' | 'shatter';
 
 export interface SkillDef {
   name: string;
   description: string;
+  /** Level at which she learns it. */
+  level: number;
   mana: number;
   /** Seconds before it can be used again. */
   cooldown: number;
   /** Seconds from starting the cast to the effect. */
   windup: number;
-  /** Seconds the whole cast takes; the caster stands still for it. */
+  /** Seconds the whole cast takes. */
   duration: number;
   damage: [min: number, max: number];
+  /** Share of the weapon's damage each hit adds. All of it unless given. */
+  gear?: number;
   /** Chill stacks applied on hit. */
   chill: number;
   knockback: number;
-  kind: 'projectile' | 'nova';
+  /** projectile: thrown, standing still. nova: a ring around her. storm: an area that keeps hitting. shatter: frozen enemies explode. */
+  kind: 'projectile' | 'nova' | 'storm' | 'shatter';
   /** Tiles per second the projectile or ring travels. */
   speed: number;
   /** Tiles it reaches. */
   range: number;
   radius: number;
+  /** Storms: seconds they last, and between hits. */
+  lasts?: number;
+  every?: number;
+  /** Shatter: what reaches enemies around the one that explodes. */
+  burst?: { power: number; chill: number };
 }
 
 export interface EnemyDef {
   name: string;
   /** Sets how good its loot can be. */
   level: number;
+  /** Experience for killing it. */
+  xp: number;
   hp: number;
   speed: number;
   radius: number;
@@ -74,6 +86,8 @@ export interface BlastDef {
 export interface EliteDefs {
   hp: number;
   power: number;
+  /** Experience is multiplied by this. */
+  xp: number;
   secondModChance: number;
   names: string[];
   mods: Record<EliteMod, { label: string; color: string }>;
@@ -97,6 +111,11 @@ export interface PlayerDef {
   respawnDelay: number;
   /** Seconds of safety after rising again. */
   respawnGuard: number;
+  maxLevel: number;
+  /** Experience to the next level: base + linear × level + square × level². */
+  xpCurve: [base: number, linear: number, square: number];
+  /** Gained with every level. */
+  perLevel: { hp: number; mana: number; damagePct: number };
 }
 
 /** A pack of enemies placed on the map. */

@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import { screenToWorld } from '../render/iso';
 import type { Actor } from '../sim/actor';
+import type { SkillId } from '../sim/defs';
 import type { Command, Drop } from '../sim/world';
 
 /** How often a held mouse button repeats its order, in ms. */
@@ -25,7 +26,7 @@ export interface InputHooks {
  * Diablo-style controls.
  * Left on the ground walks there, left on an enemy attacks it; holding keeps going.
  * Left on a present, item, lantern or stairs walks over and uses it.
- * Shift + left attacks on the spot. Right casts Frost Nova.
+ * Shift + left attacks on the spot. Right casts Frost Nova, 1 Blizzard where the cursor is, 2 Shatter.
  * It never touches the simulation directly; it only emits commands.
  */
 export class PlayerInput {
@@ -52,6 +53,11 @@ export class PlayerInput {
       if (p.leftButtonReleased()) this.release();
       if (p.rightButtonReleased()) this.novaHeld = false;
     });
+    for (const [key, skill] of [['ONE', 'blizzard'], ['TWO', 'shatter'], ['NUMPAD_ONE', 'blizzard'], ['NUMPAD_TWO', 'shatter']] as const) {
+      input.keyboard?.on(`keydown-${key}`, (e: KeyboardEvent) => {
+        if (!e.repeat) this.castAtCursor(skill);
+      });
+    }
     input.on('gameout', () => {
       this.release();
       this.novaHeld = false;
@@ -120,6 +126,12 @@ export class PlayerInput {
     this.lastIssue = this.scene.time.now;
     const w = this.pointerWorld(p);
     this.hooks.emit({ type: 'cast', actorId: this.player.id, skill: 'frostNova', x: w.x, y: w.y });
+  }
+
+  private castAtCursor(skill: SkillId): void {
+    if (this.player.dead) return;
+    const aim = this.hovered ?? this.pointerWorld(this.scene.input.activePointer);
+    this.hooks.emit({ type: 'cast', actorId: this.player.id, skill, x: aim.x, y: aim.y });
   }
 
   private issue(p: Phaser.Input.Pointer, first: boolean): { x: number; y: number } | null {

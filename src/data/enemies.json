@@ -2,6 +2,7 @@
   "snowman": {
     "name": "Feral Snowman",
     "level": 2,
+    "xp": 14,
     "hp": 60,
     "speed": 1.9,
     "radius": 0.42,
@@ -13,6 +14,7 @@
   "wolf": {
     "name": "Frost Wolf",
     "level": 2,
+    "xp": 8,
     "hp": 17,
     "speed": 3.9,
     "radius": 0.34,
@@ -24,6 +26,7 @@
   "ghoul": {
     "name": "Frost Ghoul",
     "level": 2,
+    "xp": 12,
     "hp": 27,
     "speed": 2.9,
     "radius": 0.36,
@@ -35,6 +38,7 @@
   "caroler": {
     "name": "Possessed Caroler",
     "level": 2,
+    "xp": 14,
     "hp": 22,
     "speed": 2.1,
     "radius": 0.34,
@@ -46,6 +50,7 @@
   "imp": {
     "name": "Coal Imp",
     "level": 2,
+    "xp": 6,
     "hp": 8,
     "speed": 4.3,
     "radius": 0.28,
@@ -58,13 +63,14 @@
   "bishop": {
     "name": "The Coal Bishop",
     "level": 2,
-    "hp": 780,
+    "xp": 250,
+    "hp": 1600,
     "speed": 1.7,
     "radius": 0.7,
     "mass": 40,
     "aggroRange": 8.5,
     "loseRange": 24,
     "boss": true,
-    "attack": { "damage": [15, 21], "range": 1.9, "windup": 0.55, "recover": 0.5, "cooldown": 2.4 }
+    "attack": { "damage": [20, 27], "range": 1.9, "windup": 0.55, "recover": 0.5, "cooldown": 2.4 }
   }
 }

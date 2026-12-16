@@ -1,15 +1,20 @@
 import Phaser from 'phaser';
+import { sounds } from '../audio/Sounds';
 import { canvasTexture, ellipse, fillPoly, linear, radial, strokePoly, type Ctx } from '../render/canvas';
 import type { Actor } from '../sim/actor';
-import type { CombatDefs, SkillId } from '../sim/defs';
+import type { CombatDefs, SkillDef, SkillId } from '../sim/defs';
 import type { Item } from '../sim/items';
+import { xpToNext } from '../sim/progress';
 import { Rng } from '../sim/rng';
+import type { SaveStore } from '../save';
 import type { Level } from '../sim/session';
 import type { Command, Drop, Lantern } from '../sim/world';
+import { GameMenu } from '../ui/GameMenu';
 import { InventoryPanel } from '../ui/InventoryPanel';
 import { ItemTooltip } from '../ui/ItemTooltip';
 import { LanternMenu, type LanternEntry } from '../ui/LanternMenu';
 import { Minimap } from '../ui/Minimap';
+import { sceneFor } from './PlayScene';
 
 export interface HudData {
   player: Actor;
@@ -30,7 +35,7 @@ const LIQUID = 92;
 const SLOT = 60;
 const GAP = 10;
 /** Space under the skill bar, so it reads as a panel rather than the edge of the window. */
-const BAR_MARGIN = 12;
+const BAR_MARGIN = 18;
 /** Room inside the panel: at the sides, above the icons, and below them for the labels. */
 const PAD_X = 14;
 const PAD_TOP = 12;
@@ -39,6 +44,8 @@ const FONT = 'Georgia, serif';
 /** The warmth bar, lying along the top of the skill bar. */
 const WARMTH_H = 14;
 const BOSS_W = 460;
+/** The line of experience under the skill bar. */
+const XP_H = 8;
 
 interface Slot {
   skill: SkillId | null;
@@ -50,8 +57,8 @@ interface Slot {
 const SLOTS: Slot[] = [
   { skill: 'iceShard', label: 'Left click' },
   { skill: 'frostNova', label: 'Right click' },
-  { skill: null, label: '1' },
-  { skill: null, label: '2' },
+  { skill: 'blizzard', label: '1' },
+  { skill: 'shatter', label: '2' },
   { skill: null, bag: true, label: 'Bag (I)' },
 ];
 
@@ -70,6 +77,19 @@ export class HudScene extends Phaser.Scene {
   private mana!: Orb;
   private bar!: Phaser.GameObjects.Container;
   private icons: (Phaser.GameObjects.Image | null)[] = [];
+  private frames: Phaser.GameObjects.Rectangle[] = [];
+  private labels: Phaser.GameObjects.Text[] = [];
+  /** Level the skill bar was last drawn for. */
+  private barLevel = 0;
+  private xp!: Phaser.GameObjects.Container;
+  private xpBack!: Phaser.GameObjects.Rectangle;
+  private xpFill!: Phaser.GameObjects.Rectangle;
+  private xpWidth = 0;
+  private xpShown = 0;
+  private xpBox = new Phaser.Geom.Rectangle();
+  private levelBadge!: Phaser.GameObjects.Container;
+  private levelText!: Phaser.GameObjects.Text;
+  private menu!: GameMenu;
   private cooldowns!: Phaser.GameObjects.Graphics;
   private cooldownTexts: Phaser.GameObjects.Text[] = [];
   private tooltip!: Phaser.GameObjects.Container;
@@ -136,6 +156,7 @@ export class HudScene extends Phaser.Scene {
     this.mana = this.makeOrb('hud_mana');
     this.makeBar();
     this.makeWarmthBar();
+    this.makeXpBar();
     this.tooltipBack = this.add.rectangle(0, 0, 10, 10, 0x0b0f1c, 0.95).setStrokeStyle(1.5, 0xc9a45c).setOrigin(0.5, 1);
     this.tooltipText = this.add
       .text(0, -10, '', { fontFamily: FONT, fontSize: '14px', color: '#e6edf8', align: 'center', lineSpacing: 3, wordWrap: { width: 320 } })
@@ -168,7 +189,7 @@ export class HudScene extends Phaser.Scene {
     this.death = this.add.container(0, 0, [title, this.deathHint]).setAlpha(0);
 
     this.help = this.add
-      .text(0, 0, 'Left click: walk, or attack an enemy   ·   Right click: Frost Nova   ·   Shift + left click: attack on the spot   ·   M: map', {
+      .text(0, 0, 'Left click: walk, or attack an enemy   ·   Right click: Frost Nova   ·   Shift + left click: attack on the spot   ·   M: map   ·   Esc: menu', {
         fontFamily: FONT,
         fontSize: '14px',
         color: '#d5deee',
@@ -198,10 +219,27 @@ export class HudScene extends Phaser.Scene {
       .setAlpha(0);
 
     this.input.on('pointerdown', this.onPointerDown, this);
-    this.input.on('pointerup', (p: Phaser.Input.Pointer) => this.inventory.onUp(p));
+    this.input.on('pointerup', (p: Phaser.Input.Pointer) => {
+      if (this.menu.open) this.menu.onUp();
+      else this.inventory.onUp(p);
+    });
+    this.menu = new GameMenu(
+      this,
+      {
+        // While the menu is up, nothing in the world moves.
+        onToggle: (open) => (open ? this.scene.pause(sceneFor(data.level)) : this.scene.resume(sceneFor(data.level))),
+        onLeave: () => this.leaveGame(),
+      },
+      60,
+    );
     this.input.keyboard?.on('keydown-I', () => this.toggleBag());
     this.input.keyboard?.on('keydown-M', () => this.toggleMap());
     this.input.keyboard?.on('keydown-ESC', () => {
+      const busy = this.minimap.big || this.inventory.open || this.lanternMenu.open;
+      if (this.menu.open || !busy) {
+        this.menu.toggle();
+        return;
+      }
       if (this.minimap.big) this.toggleMap();
       this.inventory.toggle(false);
       this.lanternMenu.hide();
@@ -213,7 +251,19 @@ export class HudScene extends Phaser.Scene {
     this.events.once('shutdown', () => this.scale.off('resize', this.layout, this));
   }
 
+  private leaveGame(): void {
+    const store = this.registry.get('save') as SaveStore;
+    store.write();
+    store.follow(null);
+    this.scene.stop(sceneFor(this.info.level));
+    this.scene.start('Title');
+  }
+
   private onPointerDown(p: Phaser.Input.Pointer): void {
+    if (this.menu.open) {
+      if (p.button === 0) this.menu.onDown(p.x, p.y);
+      return;
+    }
     if (this.info.player.dead) return;
     if (p.button === 0 && SLOTS[this.slotAt(p.x, p.y)]?.bag && !this.inventory.holding) {
       this.toggleBag();
@@ -234,6 +284,8 @@ export class HudScene extends Phaser.Scene {
   }
 
   private toggleMap(): void {
+    if (this.menu.open) return;
+    sounds.play('click');
     this.minimap.toggle();
     this.registry.set('bigMap', this.minimap.big);
   }
@@ -249,7 +301,8 @@ export class HudScene extends Phaser.Scene {
   }
 
   private toggleBag(): void {
-    if (this.info.player.dead) return;
+    if (this.info.player.dead || this.menu.open) return;
+    sounds.play('bag');
     this.inventory.toggle();
     if (!this.toldAboutBag) this.message.setAlpha(0);
     this.toldAboutBag = true;
@@ -275,6 +328,13 @@ export class HudScene extends Phaser.Scene {
     this.tweens.add({ targets: this.titleCard, alpha: 0, delay: 3200, duration: 900 });
   }
 
+  onLevelUp(level: number, learned: SkillId[]): void {
+    const { skills } = this.info.defs;
+    const news = learned.map((id) => `You have learned ${skills[id].name}. Press ${SLOTS.find((s) => s.skill === id)?.label ?? '?'} to use it.`);
+    this.announce(`Level ${level}`, news.join('\n'));
+    this.tweens.add({ targets: this.levelBadge, scale: { from: this.levelBadge.scale * 1.8, to: this.levelBadge.scale }, duration: 600, ease: 'Back.easeOut' });
+  }
+
   onLanternLit(l: Lantern): void {
     const first = this.info.lanterns().filter((o) => o.lantern.lit).length === 1;
     this.say(first ? `The ${l.name} lantern burns again\nYou will rise here if you fall. Light others to travel between them.` : `The ${l.name} lantern burns again`, '#ffe2a0', first ? 6 : 3);
@@ -297,7 +357,8 @@ export class HudScene extends Phaser.Scene {
   covers(x: number, y: number): boolean {
     const inOrb = (o: Orb) => Phaser.Math.Distance.Between(x, y, o.root.x, o.root.y) < (ORB / 2) * o.root.scale;
     if (this.inventory.holding || this.inventory.contains(x, y) || this.lanternMenu.contains(x, y) || this.minimap.contains(x, y) || this.clickUsedOn === this.game.loop.frame) return true;
-    return this.panel.contains(x, y) || inOrb(this.health) || inOrb(this.mana);
+    if (this.menu.open) return true;
+    return this.panel.contains(x, y) || this.xpBox.contains(x, y) || inOrb(this.health) || inOrb(this.mana);
   }
 
   onPlayerHurt(share: number): void {
@@ -322,6 +383,7 @@ export class HudScene extends Phaser.Scene {
     }
     this.mana.root.setRotation(Math.sin(time / 18) * this.manaFlash * 0.05);
 
+    this.updateXp(dt);
     this.updateCooldowns();
     this.updateWarmth(dt, time);
     this.updateTooltip();
@@ -333,6 +395,7 @@ export class HudScene extends Phaser.Scene {
     else if (!this.inventory.overItem(pointer.x, pointer.y)) this.itemTip.hide();
     this.inventory.update(pointer);
     this.lanternMenu.update(pointer.x, pointer.y);
+    this.menu.update(pointer.x, pointer.y);
 
     const coins = p.inventory!.coins;
     if (coins !== this.coinsShown) {
@@ -397,6 +460,12 @@ export class HudScene extends Phaser.Scene {
     this.warmthBox.setTo(this.warmth.x - 8 * s, this.warmth.y - 6 * s, (barWidth + 16) * s, (WARMTH_H + 12) * s);
     (this.warmth.getAt(0) as Phaser.GameObjects.Rectangle).setSize(barWidth, WARMTH_H);
     this.lanternMenu.layout();
+    this.menu.layout();
+    this.xpWidth = barWidth;
+    this.xpBack.setSize(barWidth, XP_H);
+    this.xp.setPosition(w / 2 - (barWidth / 2) * s, h - (BAR_MARGIN - 5) * s).setScale(s);
+    this.xpBox.setTo(this.xp.x, this.xp.y - 4 * s, barWidth * s, (XP_H + 8) * s);
+    this.levelBadge.setPosition(this.health.root.x, this.health.root.y + (ORB / 2 - 7) * s).setScale(s);
     this.targetBox.setX(w / 2);
     this.bossBox.setPosition(w / 2, 48).setScale(Math.min(1, (w - 40) / BOSS_W));
     this.titleCard.setPosition(w / 2, h * 0.26).setScale(Math.min(1, w / 560));
@@ -442,6 +511,9 @@ export class HudScene extends Phaser.Scene {
   private makeBar(): void {
     this.icons = [];
     this.cooldownTexts = [];
+    this.frames = [];
+    this.labels = [];
+    this.barLevel = 0;
     this.bar = this.add.container(0, 0);
     const width = SLOTS.length * (SLOT + GAP) - GAP;
     const panelY = (PAD_BOTTOM - PAD_TOP) / 2;
@@ -452,15 +524,15 @@ export class HudScene extends Phaser.Scene {
     const over: Phaser.GameObjects.GameObject[] = [];
     SLOTS.forEach((s, i) => {
       const x = -width / 2 + SLOT / 2 + i * (SLOT + GAP);
-      const icon = this.add.image(x, 0, s.skill ? `hud_${s.skill}` : s.bag ? 'hud_bag' : 'hud_empty').setDisplaySize(SLOT, SLOT);
+      const icon = this.add.image(x, 0, s.bag ? 'hud_bag' : 'hud_empty').setDisplaySize(SLOT, SLOT);
       this.bar.add(icon);
       this.icons.push(s.skill ? icon : null);
-      this.bar.add(this.add.rectangle(x, 0, SLOT, SLOT).setStrokeStyle(2, s.skill || s.bag ? 0xe0b868 : 0x55597a));
-      over.push(
-        this.add
-          .text(x, SLOT / 2 + 12, s.label, { fontFamily: FONT, fontSize: '13px', color: s.skill || s.bag ? '#f6e6bd' : '#8b8fae' })
-          .setOrigin(0.5),
-      );
+      const frame = this.add.rectangle(x, 0, SLOT, SLOT).setStrokeStyle(2, 0xe0b868);
+      const label = this.add.text(x, SLOT / 2 + 12, s.label, { fontFamily: FONT, fontSize: '13px', color: '#f6e6bd' }).setOrigin(0.5);
+      this.frames.push(frame);
+      this.labels.push(label);
+      this.bar.add(frame);
+      over.push(label);
       const text = this.add.text(x, 0, '', { fontFamily: FONT, fontSize: '20px', color: '#ffffff', stroke: '#0a0d18', strokeThickness: 5 }).setOrigin(0.5);
       this.cooldownTexts.push(text);
       over.push(text);
@@ -468,6 +540,44 @@ export class HudScene extends Phaser.Scene {
     this.cooldowns = this.add.graphics();
     this.bar.add(this.cooldowns);
     this.bar.add(over);
+  }
+
+  /** Unlock the skills she has learned by now. */
+  private updateSkills(): void {
+    const { level } = this.info.player;
+    if (this.barLevel === level) return;
+    this.barLevel = level;
+    SLOTS.forEach((s, i) => {
+      if (!s.skill) return;
+      const at = this.info.defs.skills[s.skill].level;
+      const known = level >= at;
+      this.icons[i]!.setTexture(known ? `hud_${s.skill}` : 'hud_empty').setDisplaySize(SLOT, SLOT);
+      this.frames[i].setStrokeStyle(2, known ? 0xe0b868 : 0x55597a);
+      this.labels[i].setText(known ? s.label : `Level ${at}`).setColor(known ? '#f6e6bd' : '#8b8fae');
+    });
+  }
+
+  // -- Experience -------------------------------------------------------------------------------
+
+  private makeXpBar(): void {
+    this.xpBack = this.add.rectangle(0, 0, 10, XP_H, 0x0b0f1c, 0.92).setOrigin(0).setStrokeStyle(1.5, 0x8a7040);
+    this.xpFill = this.add.rectangle(1.5, 1.5, 1, XP_H - 3, 0xb79cff).setOrigin(0);
+    this.xp = this.add.container(0, 0, [this.xpBack, this.xpFill]);
+    this.levelText = this.add.text(0, 0, '', { fontFamily: FONT, fontSize: '15px', fontStyle: 'bold', color: '#ffe9b8' }).setOrigin(0.5);
+    this.levelBadge = this.add.container(0, 0, [this.add.circle(0, 0, 14, 0x141a2e).setStrokeStyle(2.5, 0xd9b45e), this.levelText]);
+    this.xpShown = -1;
+  }
+
+  private updateXp(dt: number): void {
+    const p = this.info.player;
+    const d = this.info.defs.player;
+    this.updateSkills();
+    this.levelText.setText(String(p.level));
+    const f = p.level >= d.maxLevel ? 1 : p.xp / xpToNext(d, p.level);
+    // A new level starts from empty again.
+    if (this.xpShown < 0 || f < this.xpShown - 0.001) this.xpShown = this.xpShown < 0 ? f : 0;
+    this.xpShown += (f - this.xpShown) * (1 - Math.exp(-dt * 6));
+    this.xpFill.setSize(Math.max(0.01, (this.xpWidth - 3) * this.xpShown), XP_H - 3);
   }
 
   /** Which slot of the bar a point is on, or -1. */
@@ -485,19 +595,30 @@ export class HudScene extends Phaser.Scene {
     const s = this.bar.scale;
     const i = this.info.player.dead || this.inventory.holding ? -1 : this.slotAt(x, y);
     const onWarmth = i < 0 && !this.inventory.open && !this.info.player.dead && this.warmthBox.contains(x, y);
-    this.tooltip.setVisible(i >= 0 || onWarmth);
+    const onXp = i < 0 && !this.inventory.open && !this.info.player.dead && (this.xpBox.contains(x, y) || Phaser.Math.Distance.Between(x, y, this.levelBadge.x, this.levelBadge.y) < 16 * s);
+    this.tooltip.setVisible(!this.menu.open && (i >= 0 || onWarmth || onXp));
+    if (onXp) {
+      const p = this.info.player;
+      const d = this.info.defs.player;
+      const g = d.perLevel;
+      const progress = p.level >= d.maxLevel ? 'As high as it goes.' : `${p.xp} of ${xpToNext(d, p.level)} experience to level ${p.level + 1}.`;
+      this.placeTooltip(`Level ${p.level}\n${progress}\nEach level: +${g.hp} health, +${g.mana} mana, +${g.damagePct}% damage.`, x, this.warmthBox.y - 6);
+      return;
+    }
     if (onWarmth) {
       this.placeTooltip('Warmth\nDrains in the cold. Stand by a fire, a lit lantern or a house to warm up.\nLow: you move slower and take more damage. Empty: the cold hurts you.', x, this.warmthBox.y - 6);
       return;
     }
     if (i < 0) return;
     const slot = SLOTS[i];
-    let text = `Key ${slot.label}\nEmpty. You'll learn a skill for this slot later.`;
+    let text = '';
     if (slot.bag) text = 'Belongings  (I)\nEverything you carry and wear.';
     if (slot.skill) {
       const d = this.info.defs.skills[slot.skill];
       const cost = [d.mana ? `${d.mana} mana` : 'No cost', d.cooldown ? `${d.cooldown} s cooldown` : ''].filter(Boolean).join('  ·  ');
-      text = `${d.name}  (${slot.label})\n${d.description}\n${damage(d.damage, this.info.player)} damage  ·  ${cost}`;
+      const known = this.info.player.level >= d.level;
+      const hits = d.every ? ` every ${d.every} s for ${d.lasts} s` : '';
+      text = `${d.name}  (${known ? slot.label : `learned at level ${d.level}`})\n${d.description}\n${damage(d, this.info.player)} damage${hits}  ·  ${cost}`;
     }
     this.placeTooltip(text, this.bar.x + (i - (SLOTS.length - 1) / 2) * (SLOT + GAP) * s, this.warmthBox.y - 6);
   }
@@ -559,6 +680,10 @@ export class HudScene extends Phaser.Scene {
       const icon = this.icons[i];
       if (!s.skill || !icon) return;
       const def = this.info.defs.skills[s.skill];
+      if (p.level < def.level) {
+        icon.clearTint();
+        return;
+      }
       const left = p.cooldowns[s.skill] ?? 0;
       icon.setTint((this.notReadyFlash[s.skill] ?? 0) > 0.35 ? 0xff7a6a : p.mana < def.mana ? 0x5a6ea8 : 0xffffff);
       if (left > 0) {
@@ -573,10 +698,10 @@ export class HudScene extends Phaser.Scene {
 }
 
 /** A spell's damage with everything the player wears. */
-function damage([lo, hi]: [number, number], p: Actor): string {
+function damage({ damage: [lo, hi], gear = 1 }: SkillDef, p: Actor): string {
   const s = p.stats;
   const k = 1 + s.damagePct / 100;
-  return `${Math.round((lo + s.weaponMin + s.coldDamage) * k)}–${Math.round((hi + s.weaponMax + s.coldDamage) * k)}`;
+  return `${Math.round((lo + (s.weaponMin + s.coldDamage) * gear) * k)}–${Math.round((hi + (s.weaponMax + s.coldDamage) * gear) * k)}`;
 }
 
 /** The part of a square still covered when a clock hand has `f` of its turn left. */
@@ -711,6 +836,35 @@ function makeTextures(scene: Phaser.Scene): void {
       strokePoly(ctx, [[0, 0], [0, -34]], '#eefbff', 4, false);
       strokePoly(ctx, [[-8, -28], [0, -19], [8, -28]], '#eefbff', 3, false);
       strokePoly(ctx, [[-6, -16], [0, -9], [6, -16]], '#bfe8ff', 2.5, false);
+      ctx.restore();
+    }
+  });
+
+  icon('hud_blizzard', (ctx) => {
+    ctx.fillStyle = radial(ctx, 48, 78, 46, [[0, 'rgba(190,232,255,0.75)'], [1, 'rgba(120,190,255,0)']]);
+    ctx.fillRect(0, 0, 96, 96);
+    for (const [x, y, k] of [[30, 34, 1], [56, 22, 0.8], [70, 48, 1.1], [44, 60, 0.75]]) {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(Math.PI * 0.64);
+      ctx.scale(k, k);
+      strokePoly(ctx, [[-34, 0], [-12, 0]], 'rgba(170,220,255,0.55)', 3, false);
+      fillPoly(ctx, [[20, 0], [4, -7], [-14, -3], [-14, 3], [4, 7]], linear(ctx, 0, -7, 0, 7, [[0, '#f4fdff'], [0.5, '#8bd8ff'], [1, '#2f8fe0']]));
+      ctx.restore();
+    }
+    for (const [x, y] of [[16, 16], [80, 18], [18, 62], [84, 74], [60, 80], [34, 84]]) ellipse(ctx, x, y, 2.6, 2.6, '#f2fbff');
+  });
+
+  icon('hud_shatter', (ctx) => {
+    ctx.fillStyle = radial(ctx, 48, 48, 42, [[0, 'rgba(255,255,255,0.95)'], [0.35, 'rgba(150,215,255,0.5)'], [1, 'rgba(90,170,240,0)']]);
+    ctx.fillRect(0, 0, 96, 96);
+    for (let i = 0; i < 8; i++) {
+      ctx.save();
+      ctx.translate(48, 48);
+      ctx.rotate((i * Math.PI) / 4 + (i % 2 ? 0.12 : -0.08));
+      const r = i % 2 ? 40 : 34;
+      fillPoly(ctx, [[13, -2], [22, -8], [r, -1], [24, 7]], linear(ctx, 0, -8, 0, 8, [[0, '#f6feff'], [0.5, '#8fdcff'], [1, '#2b86da']]));
+      strokePoly(ctx, [[13, -2], [22, -8], [r, -1], [24, 7]], '#123a78', 1.5);
       ctx.restore();
     }
   });
