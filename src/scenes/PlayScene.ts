@@ -14,6 +14,7 @@ import { worldToScreen } from '../render/iso';
 import { LanternView } from '../render/LanternView';
 import { LightLayer, type Light } from '../render/LightLayer';
 import { LIGHT_HEIGHT, setAnchor } from '../render/textures';
+import { toggleSpriteArt } from '../render/spriteArt';
 import { WitchView } from '../render/WitchView';
 import type { SaveStore } from '../save';
 import type { Level, Session } from '../sim/session';
@@ -86,8 +87,9 @@ export abstract class PlayScene<L extends Level = Level> extends Phaser.Scene {
   protected abstract readonly look: Look;
   /** What you hear when nothing happens. */
   protected abstract readonly ambience: SoundName;
-  /** What her steps sound like. */
-  protected abstract readonly step: SoundName;
+  /** What her steps sound like. Several, so the same one is never heard twice in a row. */
+  protected abstract readonly steps: readonly SoundName[];
+  private lastStep = 0;
   /** Place everything that never moves. */
   protected abstract buildScenery(): void;
   /** Weather, dust and so on. */
@@ -115,6 +117,12 @@ export abstract class PlayScene<L extends Level = Level> extends Phaser.Scene {
     this.dropViews = new Map();
     this.shrineSprites = new Map();
     const t0 = performance.now();
+    // Compare the rendered art with the drawn art: the same spot is built again in the other style.
+    this.input.keyboard?.on('keydown-F2', () => {
+      if (this.leaving) return;
+      toggleSpriteArt();
+      this.scene.restart();
+    });
 
     this.cameras.main.setBackgroundColor(this.look.background);
     this.sorter = new DepthSorter();
@@ -342,7 +350,7 @@ export abstract class PlayScene<L extends Level = Level> extends Phaser.Scene {
           this.fx.shake(0.6);
         } else if (view) {
           this.fx.burst(e.x, e.y, view.art.middle, view.actor.type);
-          view.die();
+          view.die((x, y) => this.world.grid.isWalkablePoint(x, y));
           this.enemyViews.delete(e.actorId);
         }
         break;
@@ -507,6 +515,7 @@ export abstract class PlayScene<L extends Level = Level> extends Phaser.Scene {
     const c = worldToScreen(this.player.x, this.player.y);
     this.witch = new WitchView(this, c.x, c.y);
     this.witch.onStep = (side) => this.footstep(side);
+    this.witch.setDead(this.player.dead);
     this.playerLight = this.lighting.add({ x: this.player.x, y: this.player.y, z: 40, ...this.look.light }, true);
 
     for (let i = 0; i < 90; i++) {
@@ -526,7 +535,8 @@ export abstract class PlayScene<L extends Level = Level> extends Phaser.Scene {
   }
 
   private footstep(side: -1 | 1): void {
-    sounds.play(this.step, { rate: side < 0 ? 0.94 : 1.04 });
+    this.lastStep = (this.lastStep + 1 + Math.floor(Math.random() * (this.steps.length - 1))) % this.steps.length;
+    sounds.play(this.steps[this.lastStep], { rate: side < 0 ? 0.96 : 1.03 });
     const a = this.player;
     const strength = this.footprintAlpha(a.x, a.y);
     if (strength <= 0) return;

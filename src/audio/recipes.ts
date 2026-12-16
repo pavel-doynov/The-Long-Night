@@ -11,6 +11,26 @@ const bell = (hz: number, vol: number, seconds: number, at = 0): Layer[] => [
 ];
 
 /**
+ * A boot pressing into snow: a low, soft push, and the snow giving way under it. Nothing in it
+ * may start suddenly or ring, or it turns into a tap on something hard. `n` makes each differ.
+ */
+const snowStep = (n: number): Recipe => ({
+  seed: n,
+  gain: 0.055,
+  layers: [
+    hiss(1, 0.2, { low: [620 - n * 40, 240], attack: 0.03, fade: 4 }),
+    hiss(0.3, 0.13 + n * 0.01, { at: 0.015, band: [900 + n * 90, 620], air: 0.95, attack: 0.025, fade: 4 }),
+    hiss(0.22, 0.12, { at: 0.07 + n * 0.008, band: [1250 - n * 110, 800], air: 0.95, attack: 0.03, fade: 4 }),
+  ],
+});
+/** A boot on flagstones: firmer, but still leather and not a hammer. */
+const stoneStep = (n: number): Recipe => ({
+  seed: n,
+  gain: 0.065,
+  layers: [hiss(0.8, 0.1, { low: [1100 - n * 90, 420], attack: 0.007, fade: 6 }), tone(125 - n * 6, 80, 0.4, 0.09, { attack: 0.008 })],
+});
+
+/**
  * Placeholder sounds, described rather than recorded. To use a real recording instead,
  * add it to SOUND_FILES in Sounds.ts under the same name.
  */
@@ -31,8 +51,12 @@ export const RECIPES = {
   rise: sound(0.4, ...bell(392, 0.4, 1.2), ...bell(523, 0.4, 1.2, 0.14), ...bell(659, 0.4, 1.5, 0.28)),
   levelUp: sound(0.55, ...bell(392, 0.4, 0.9), ...bell(523, 0.4, 0.9, 0.11), ...bell(659, 0.4, 0.9, 0.22), ...bell(784, 0.5, 1.8, 0.33), hiss(0.16, 1.1, { band: [3000, 7000], attack: 0.3 })),
   frostbite: sound(0.3, hiss(0.6, 0.3, { band: [5000, 2600], fade: 5 }), tone(900, 500, 0.2, 0.2)),
-  stepSnow: sound(0.075, hiss(1, 0.13, { band: [900, 1500], attack: 0.02, fade: 5 }), hiss(0.5, 0.06, { at: 0.06, band: [2600, 2000] })),
-  stepStone: sound(0.07, hiss(0.8, 0.06, { band: [1500, 700], fade: 9 }), tone(150, 90, 0.6, 0.06)),
+  stepSnow1: snowStep(0),
+  stepSnow2: snowStep(1),
+  stepSnow3: snowStep(2),
+  stepStone1: stoneStep(0),
+  stepStone2: stoneStep(1),
+  stepStone3: stoneStep(2),
 
   // Enemies
   thud: sound(0.2, hiss(0.7, 0.09, { low: [1800, 500], fade: 8 }), tone(190, 90, 0.7, 0.1)),
@@ -78,6 +102,26 @@ export const RECIPES = {
   stairs: sound(0.3, ...[0, 0.17, 0.34].flatMap((at) => [hiss(0.7, 0.08, { at, band: [1300, 600], fade: 7 }), tone(130, 80, 0.6, 0.09, { at })])),
 
   // Always there
-  wind: { gain: 0.2, loop: true, layers: [{ wave: 'noise', vol: 1, for: 13, fade: 0, attack: 0.01, band: [330, 330], swell: [3, 0.75] }, { wave: 'noise', vol: 0.5, for: 13, fade: 0, attack: 0.01, band: [720, 720], swell: [5, 0.95] }] },
-  drone: { gain: 0.19, loop: true, layers: [{ wave: 'saw', hz: [49, 49], vol: 0.6, for: 13, fade: 0, attack: 0.01, low: [170, 170], swell: [2, 0.5] }, { wave: 'saw', hz: [49.5, 49.5], vol: 0.5, for: 13, fade: 0, attack: 0.01, low: [150, 150] }, { wave: 'noise', vol: 0.5, for: 13, fade: 0, attack: 0.01, band: [210, 210], swell: [3, 0.8] }] },
+  // Neither may fade so far that it seems to stop and start again. The wind must not be even
+  // either: noise that never changes sounds like a fan. So its pitch drifts with every gust, the
+  // gusts are long and of different lengths, and no two line up. It's faint, with no rumble.
+  wind: {
+    gain: 0.036,
+    loop: true,
+    layers: [
+      { wave: 'noise', vol: 0.5, for: 33, fade: 0, attack: 0.01, band: [300, 300], swell: [2, 0.3, 0.35], drift: 9, air: 0.16 },
+      { wave: 'noise', vol: 0.5, for: 33, fade: 0, attack: 0.01, band: [420, 420], swell: [3, 0.45, 0.85], drift: 12, air: 0.13 },
+      { wave: 'noise', vol: 0.26, for: 33, fade: 0, attack: 0.01, band: [640, 640], swell: [4, 0.75, 0.15], drift: 10, air: 0.08 },
+      { wave: 'noise', vol: 0.05, for: 33, fade: 0, attack: 0.01, band: [1500, 1500], swell: [5, 0.85, 0.6], drift: 5 },
+    ],
+  },
+  drone: {
+    gain: 0.15,
+    loop: true,
+    layers: [
+      { wave: 'saw', hz: [49, 49], vol: 0.75, for: 25, fade: 0, attack: 0.01, low: [170, 170], swell: [3, 0.25] },
+      { wave: 'saw', hz: [49.4, 49.4], vol: 0.2, for: 25, fade: 0, attack: 0.01, low: [150, 150] },
+      { wave: 'noise', vol: 0.4, for: 25, fade: 0, attack: 0.01, band: [210, 210], swell: [4, 0.6, 0.4] },
+    ],
+  },
 } satisfies Record<string, Recipe>;

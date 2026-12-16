@@ -197,6 +197,10 @@ A small piece of Region 1 that feels like Diablo.
 - M4: Region 4 and the Workshop Descent, Krampus
 - M5: More classes, Naughty/Nice meter, world events, Advent Rift endgame
 
+### Final polish (asked for by the user, for later)
+- **Equipment changes how she looks.** Wearing a new hat, coat, gloves, boots or staff should show on the witch herself, not only in the bag. Much of the groundwork is there: every item already exists as a 3D model (`tools/sprites/items.js`) and she's assembled from parts (`tools/sprites/cast.js`). The open question is size: her full sheet is about 8 MB and 100 MB of graphics memory for one look, so a sheet for every combination is out. Two ways to try: render each worn item as its own layer over a plain body (needs care with what hides what), or load only the sheets for what she has on.
+- **Better sounds for presents, attacks and fighting.** The user finds them too robotic, like the sound effects in AI-generated reels. They're generated from pure tones and filtered noise (`src/audio/recipes.ts`), with the same sound every time. Best fix: real recordings with a licence that allows commercial use (CC0 is simplest), three or so takes of each so none repeats, swapped in through `SOUND_FILES` in `src/audio/Sounds.ts`. Start with what's heard most: the ice shard and its hit, enemies being hit, and unwrapping a present. The wind and footsteps are approved: leave them alone.
+
 ---
 
 ## 9. Constraints and notes
@@ -264,8 +268,14 @@ A small piece of Region 1 that feels like Diablo.
 | 2026-12-16 | One save slot; a title screen with Continue and New game; Esc pauses. `?seed=` games are never saved | Browsers also need a click before they allow sound |
 | 2026-12-16 | Sounds are synthesised from recipes (`src/audio/recipes.ts`), each replaceable by a file | Placeholders, like the art |
 | 2026-12-16 | Balance: each floor down makes enemies 45% tougher (was 15%) and hit 32% harder (was 12%); the Bishop has 1600 health (was 780) and hits about two thirds harder (his own numbers and the deeper floor together). Warmth lasts about 3 minutes (was under 2). Checked with a bot that plays whole games (`tests/playthrough.test.ts`) | Playtest: she was too strong by the end of the crypt, and warmth drained quickly |
+| 2026-12-16 | The whole game uses sprites rendered from 3D models (`tools/sprites`, shown by `src/render/spriteArt.ts`): characters, enemies, village, church, crypt, loot and title picture. Models by Quaternius and KayKit, plus parts built in code. The Frost Ghoul and the Coal Bishop are made from a free body model, so nothing was bought. F2 switches back to the art drawn in code, which also steps in when a file is missing. Raw models stay out of git (the Bestiary pack may not be redistributed) | No ready-made pack covers everything in one style; rendering gives any number of directions under one light |
+| 2026-12-16 | The wolf's gallop and the Ghoul's lope place each foot by calculation (`tools/sprites/legs.js`): a planted foot moves back exactly as fast as the body moves forward, so nothing slides. Use it for any new creature with legs | Playtest: the Ghoul seemed to glide and the wolves were stiff |
+| 2026-12-16 | All items are 3D models too, shown upright in the bag and lying on the ground when dropped | Playtest: drops looked low fidelity next to the new art |
+| 2026-12-16 | Background loops keep a steady bed with shallow gusts on top; a test fails if one ever fades too far (`tests/audio.test.ts`) | Playtest: the wind dropped about 10 dB every 4 s and sounded as if it kept stopping |
+| 2026-12-16 | An enemy killed on the run can have a `tumble` animation, and skids on at its own speed until it stops or meets a wall. Standing still it plays `death` | Playtest: wolves stopped dead, stood up straight, and only then fell |
+| 2026-12-16 | Art files are requested by a fingerprint of their contents (`public/sprites/versions.json`, written by `tools/sprites/versions.mjs`), and a picture that doesn't fit its list of frames is drawn in code instead | A browser kept an old frame list and cut a new picture up with it |
+| 2026-12-16 | The wind is faint, has no rumble, and its pitch drifts with slow gusts | Playtest: the first steady version had a low bed and felt far too strong; the next was so even that it sounded like a computer fan |
 | 2026-12-14 | **Claude does not commit.** The user makes every commit. This replaces "commit at the end of each sub-milestone" in section 9 | Keeps the GitHub contributors list clean |
 
 ## 11. Open questions for the user
 - Solo or with a team?
-- After M1: which asset pack to use in place of the placeholders?

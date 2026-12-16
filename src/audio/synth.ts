@@ -20,14 +20,20 @@ export interface Layer {
   band?: [number, number];
   /** Wobble: times per second, and semitones each way. */
   wobble?: [number, number];
-  /** Loops: swells this many times over the loop, and how deep (0 to 1). */
-  swell?: [number, number];
+  /** Loops: swells this many times over the loop, how deep (0 to 1), and where in a swell it begins (0 to 1). */
+  swell?: [times: number, depth: number, from?: number];
+  /** With `band`: the band rises and falls by this many semitones along with the swell, as wind does. */
+  drift?: number;
+  /** With `band`: how airy it is. 0.22 is a soft rush; smaller is thinner, more of a whistle. */
+  air?: number;
 }
 
 export interface Recipe {
   layers: Layer[];
   /** Loudness in the mix, 0 to 1. */
   gain: number;
+  /** Another number gives the same sound made of different noise, for things heard over and over. */
+  seed?: number;
   /** Plays round and round without a seam. */
   loop?: boolean;
 }
@@ -39,7 +45,7 @@ const SEAM = 1;
 export function render(recipe: Recipe, rate: number): Float32Array<ArrayBuffer> {
   const seconds = Math.max(...recipe.layers.map((l) => (l.at ?? 0) + l.for));
   const out = new Float32Array(Math.ceil(seconds * rate));
-  recipe.layers.forEach((l, i) => addLayer(out, l, rate, new Rng(101 + i * 977)));
+  recipe.layers.forEach((l, i) => addLayer(out, l, rate, new Rng(101 + i * 977 + (recipe.seed ?? 0) * 7919)));
 
   let peak = 0;
   for (const v of out) peak = Math.max(peak, Math.abs(v));
@@ -71,6 +77,10 @@ function addLayer(out: Float32Array, l: Layer, rate: number, rng: Rng): void {
   let b = 0;
   let lowA = 0;
   let lowB = 0;
+  let f = 0;
+  const air = l.air ?? 0.22;
+  /** Where the swell is: 0 at its quietest, 1 at its fullest. */
+  const gust = (t: number) => 0.5 - 0.5 * Math.cos((t * l.swell![0] + (l.swell![2] ?? 0)) * Math.PI * 2);
   for (let i = 0; i < n; i++) {
     const t = i / n;
     let v: number;
@@ -82,9 +92,13 @@ function addLayer(out: Float32Array, l: Layer, rate: number, rng: Rng): void {
       v = l.wave === 'sine' ? Math.sin(phase * Math.PI * 2) : l.wave === 'tri' ? 1 - Math.abs(phase * 4 - 2) : l.wave === 'saw' ? phase * 2 - 1 : phase < 0.5 ? 1 : -1;
     }
     if (l.band) {
-      const f = 2 * Math.sin((Math.PI * Math.min(slide(l.band, t), rate / 7)) / rate);
+      // It moves far too slowly to need working out for every sample.
+      if (i % 16 === 0) {
+        const bend = l.drift && l.swell ? Math.pow(2, ((gust(t) - 0.5) * l.drift) / 12) : 1;
+        f = 2 * Math.sin((Math.PI * Math.min(slide(l.band, t) * bend, rate / 7)) / rate);
+      }
       a += f * b;
-      b += f * (v - a - b * 0.22);
+      b += f * (v - a - b * air);
       v = b;
     }
     if (l.low) {
@@ -95,7 +109,7 @@ function addLayer(out: Float32Array, l: Layer, rate: number, rng: Rng): void {
     }
     let loud = Math.min(1, i / attack) * Math.exp(-fade * t);
     if (fade === 0) loud *= Math.min(1, (n - i) / attack);
-    if (l.swell) loud *= 1 - l.swell[1] * (0.5 + 0.5 * Math.cos(t * l.swell[0] * Math.PI * 2));
+    if (l.swell) loud *= 1 - l.swell[1] * (1 - gust(t));
     out[from + i] += v * loud * l.vol;
   }
 }

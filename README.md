@@ -48,7 +48,16 @@ src/
   input/      turns mouse and keys into sim commands
   ui/         inventory window, item tooltips, lantern travel list, minimap, menu
   scenes/     Phaser scenes (Boot, Title, Overworld and Crypt on a shared PlayScene, Hud)
+tools/sprites renders 3D models into the sprites in public/sprites: cast and monsters (characters),
+              props, crypt, loot, items, houses (buildings) and title
 tests/        Vitest unit tests for the pure modules, and a bot that plays whole games to check the balance
 ```
+
+F2 switches between the rendered sprites and the art drawn in code. To render them again, unpack the free
+Quaternius packs (Modular Character Outfits - Fantasy, Universal Base Characters, Universal Animation Library,
+Bestiary - Dungeon Monsters, Medieval Village MegaKit, Stylized Nature MegaKit, Fantasy Props MegaKit, Animal Pack
+Vol. 2) and KayKit's Holiday Bits into `art-src/` (not in git), run
+`node tools/sprites/serve.mjs`, open http://localhost:5180 and press a button
+(or call `build('wolf')`, `build('village')`, `build('crypt')` and so on in the console).
 
 Nothing under `sim/`, `systems/` or `world/` imports Phaser, so it can be tested and (later) run on a co-op host.

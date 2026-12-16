@@ -4,6 +4,7 @@ import type { Actor } from '../sim/actor';
 import { ENEMY_ART, type EnemyAnim, type EnemyArt } from './enemyArt';
 import { worldToScreen } from './iso';
 import type { Light, LightLayer } from './LightLayer';
+import { spriteSheet, type SpriteSheet } from './spriteArt';
 
 /** Directions drawn around the circle. Every frame is kept in graphics memory, so more isn't free. */
 const YAW_STEPS = 16;
@@ -12,6 +13,11 @@ const RES = 1.5;
 const STRIKE_SECONDS = 0.3;
 const FLASH_SECONDS = 0.08;
 const ELITE_SCALE = 1.22;
+/** Seconds it takes a rendered enemy to fall, and how long it then lies there. */
+const FALL = 0.6;
+const LIE = 2.4;
+/** Killed on the run it skids on for this many seconds' worth of its speed. */
+const SKID = 0.2;
 const HOVER_GLOW = 0xff6a4a;
 const CHILL_TINT = 0x9fd0ff;
 const FROZEN_TINT = 0x6fb8ff;
@@ -43,6 +49,7 @@ export function createFrameWarmer(scene: Phaser.Scene, types: string[]): (budget
   const todo = (function* () {
     for (const anim of ['move', 'idle', 'wind', 'strike'] as const) {
       for (const type of types) {
+        if (spriteSheet(type)) continue;
         const art = ENEMY_ART[type];
         for (let f = 0; f < art.frames[anim]; f++) {
           for (let y = 0; y < YAW_STEPS; y++) yield frameKey(scene, type, art, (y / YAW_STEPS) * Math.PI * 2, anim, f);
@@ -61,6 +68,8 @@ export function createFrameWarmer(scene: Phaser.Scene, types: string[]): (budget
 export class EnemyView {
   readonly art: EnemyArt;
   readonly sprite: Phaser.GameObjects.Image;
+  /** Set when it's shown with rendered sprites instead of being drawn. */
+  private readonly sheet: SpriteSheet | undefined;
   /** Ground position in screen px, after interpolation. */
   x = 0;
   y = 0;
@@ -82,13 +91,20 @@ export class EnemyView {
   private strikeTime = -1;
   private lastX: number;
   private lastY: number;
+  /** Tiles per second, smoothed a little. */
+  private velX = 0;
+  private velY = 0;
+  private depthFor: (x: number, y: number) => number = () => 0;
 
   constructor(
     private readonly scene: Phaser.Scene,
     readonly actor: Actor,
     private readonly lights: LightLayer,
   ) {
-    this.art = ENEMY_ART[actor.type];
+    this.sheet = spriteSheet(actor.type);
+    const drawn = ENEMY_ART[actor.type];
+    const meta = this.sheet?.meta;
+    this.art = meta ? { ...drawn, stride: meta.stride ?? drawn.stride, middle: meta.middle ?? drawn.middle } : drawn;
     this.yaw = this.targetYaw();
     const elite = actor.elite.length > 0;
     this.size = elite ? ELITE_SCALE : 1;
@@ -101,9 +117,14 @@ export class EnemyView {
     this.lastX = actor.x;
     this.lastY = actor.y;
     this.shadow = scene.add.image(0, 0, 'shadow').setScale(this.art.shadow * this.size);
-    this.sprite = scene.add
-      .image(0, 0, frameKey(scene, actor.type, this.art, this.yaw, 'idle', 0))
-      .setOrigin(this.art.footX / this.art.width, this.art.footY / this.art.height);
+    if (this.sheet) {
+      const { texture, meta } = this.sheet;
+      this.sprite = scene.add.image(0, 0, texture, this.sheet.frame('idle', 0, 0)).setOrigin(meta.footX / meta.width, meta.footY / meta.height);
+    } else {
+      this.sprite = scene.add
+        .image(0, 0, frameKey(scene, actor.type, this.art, this.yaw, 'idle', 0))
+        .setOrigin(this.art.footX / this.art.width, this.art.footY / this.art.height);
+    }
     this.sprite.preFX?.setPadding(10);
     this.ice = scene.add.image(0, 0, 'ice_block').setOrigin(0.5, 0.88).setVisible(false);
   }
@@ -169,6 +190,12 @@ export class EnemyView {
     } else {
       this.windTime = -1;
     }
+    if (dt > 0) {
+      const k = 1 - Math.exp(-dt * 25);
+      this.velX += ((wx - this.lastX) / dt - this.velX) * k;
+      this.velY += ((wy - this.lastY) / dt - this.velY) * k;
+    }
+    this.depthFor = depthFor;
     this.lastX = wx;
     this.lastY = wy;
 
@@ -184,13 +211,18 @@ export class EnemyView {
       t = Math.min(1, this.windTime / this.windTotal);
       reach = -t * art.lunge * 0.3;
     }
-    const frame = Math.min(art.frames[anim] - 1, Math.floor(t * art.frames[anim]));
     const hop = anim === 'move' && a.type === 'snowman' ? Math.abs(Math.sin(this.phase * Math.PI * 2)) * 3 : 0;
     const depth = depthFor(wx, wy);
 
+    if (this.sheet) {
+      const name = this.sheet.at(anim, this.yaw, t);
+      if (this.sprite.frame.name !== name) this.sprite.setFrame(name, false, false);
+    } else {
+      const frame = Math.min(art.frames[anim] - 1, Math.floor(t * art.frames[anim]));
+      this.sprite.setTexture(frameKey(this.scene, a.type, art, this.yaw, anim, frame));
+    }
     this.sprite
-      .setTexture(frameKey(this.scene, a.type, art, this.yaw, anim, frame))
-      .setScale(this.size / (art.res ?? RES))
+      .setScale(this.size / (this.sheet?.meta.res ?? art.res ?? RES))
       .setPosition(p.x + Math.cos(this.yaw) * reach, p.y + Math.sin(this.yaw) * reach * 0.5 - hop)
       .setDepth(depth);
     this.aura?.setPosition(p.x, p.y).setAlpha(0.42 + Math.sin(this.idleTime * 2.6) * 0.1);
@@ -208,6 +240,28 @@ export class EnemyView {
     else this.sprite.clearTint();
   }
 
+  /** Slide on the way it was going, slowing down, as far as there's room. */
+  private skid(open: (x: number, y: number) => boolean): void {
+    const { scene, sprite, shadow, lastX, lastY, velX, velY, depthFor } = this;
+    let room = 0;
+    while (room < 1 && open(lastX + velX * SKID * (room + 0.1), lastY + velY * SKID * (room + 0.1))) room += 0.1;
+    scene.tweens.addCounter({
+      from: 0,
+      to: Math.min(1, room),
+      duration: FALL * 1100,
+      ease: 'Cubic.easeOut',
+      onUpdate: (tw) => {
+        if (!sprite.active) return;
+        const k = (tw.getValue() ?? 0) * SKID;
+        const [x, y] = [lastX + velX * k, lastY + velY * k];
+        const p = worldToScreen(x, y);
+        const depth = depthFor(x, y);
+        sprite.setPosition(p.x, p.y).setDepth(depth);
+        shadow.setPosition(p.x, p.y).setDepth(depth - 0.003);
+      },
+    });
+  }
+
   /**
    * How close a screen point is to this enemy's body: 0 at the middle, 1 at the edge.
    * `reach` widens it by some px, so a click doesn't have to be perfect.
@@ -218,8 +272,8 @@ export class EnemyView {
     return Math.hypot((sx - this.x) / rx, (sy - (this.y - this.art.middle * this.size)) / ry);
   }
 
-  /** Collapse where it stands, then clean up. */
-  die(): void {
+  /** Collapse, then clean up. `open` tells where there's room to skid to. */
+  die(open: (x: number, y: number) => boolean = () => true): void {
     if (this.glow) this.sprite.preFX?.remove(this.glow);
     this.glow = undefined;
     this.aura?.destroy();
@@ -250,6 +304,15 @@ export class EnemyView {
       return;
     }
     sprite.setTint(0xb9d6f2);
+    const { sheet, yaw } = this;
+    if (sheet?.meta.anims.death) {
+      const running = sheet.meta.anims.tumble && this.strikeTime < 0 && this.windTime < 0 && Math.hypot(this.velX, this.velY) > 1.2;
+      const fall = running ? 'tumble' : 'death';
+      scene.tweens.addCounter({ from: 0, to: 1, duration: FALL * 1000, onUpdate: (tw) => sprite.active && sprite.setFrame(sheet.at(fall, yaw, tw.getValue() ?? 1), false, false) });
+      if (running) this.skid(open);
+      scene.tweens.add({ targets: [sprite, shadow], alpha: 0, delay: LIE * 1000, duration: 1400, onComplete: gone });
+      return;
+    }
     if (this.actor.type === 'snowman') {
       const pile = scene.add.image(this.x, this.y + 2, 'snow_pile').setOrigin(0.5, 0.75).setDepth(sprite.depth - 0.002).setScale(0.5, 0.2).setAlpha(0);
       scene.tweens.add({ targets: pile, scaleX: 1, scaleY: 1, alpha: 1, duration: 260, ease: 'Back.easeOut' });

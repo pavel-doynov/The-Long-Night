@@ -1,8 +1,14 @@
 import Phaser from 'phaser';
+import { spriteSheet, type SpriteSheet } from './spriteArt';
 import { drawWitch, WITCH_FOOT_X, WITCH_FOOT_Y, WITCH_H, WITCH_W, type WitchPose } from './witchArt';
 
 /** World tiles covered by one full walk cycle (two steps). */
 const STRIDE = 1.3;
+/** The same for her rendered sprite, which has longer legs. */
+const SPRITE_STRIDE = 2.3;
+/** Seconds one round of breathing takes, and falling down. */
+const BREATH = 2.8;
+const FALL = 0.8;
 /** The canvas is drawn larger than it's shown, to keep edges crisp between pixels. */
 const RES = 2;
 /**
@@ -45,6 +51,8 @@ export class WitchView {
   };
   private sinceDrawn = Infinity;
   private crystal = { x: 0, y: 0 };
+  /** Set when she's shown with rendered sprites instead of being drawn. */
+  private readonly sheet: SpriteSheet | undefined;
   private castKind: 'thrust' | 'raise' = 'thrust';
   private castTime = -1;
   private castWindup = 0.1;
@@ -64,10 +72,19 @@ export class WitchView {
     scene.events.once('shutdown', () => scene.textures.remove(key));
 
     this.shadow = scene.add.image(x, y, 'shadow');
-    this.sprite = scene.add
-      .image(x, y, key)
-      .setOrigin(WITCH_FOOT_X / WITCH_W, WITCH_FOOT_Y / WITCH_H)
-      .setScale(1 / RES);
+    this.sheet = spriteSheet('witch');
+    if (this.sheet) {
+      const { texture, meta } = this.sheet;
+      this.sprite = scene.add
+        .image(x, y, texture, this.sheet.frame('idle', 0, 0))
+        .setOrigin(meta.footX / meta.width, meta.footY / meta.height)
+        .setScale(1 / meta.res);
+    } else {
+      this.sprite = scene.add
+        .image(x, y, key)
+        .setOrigin(WITCH_FOOT_X / WITCH_W, WITCH_FOOT_Y / WITCH_H)
+        .setScale(1 / RES);
+    }
     this.glow = scene.add.image(x, y, 'light').setTint(0x3f9dff).setBlendMode(Phaser.BlendModes.ADD).setScale(0.2);
   }
 
@@ -117,7 +134,7 @@ export class WitchView {
     // A foot lands each time the legs are furthest apart.
     const landing = () => Math.floor((p.phase - Math.PI / 2) / Math.PI);
     const before = landing();
-    p.phase += (distance / STRIDE) * Math.PI * 2;
+    p.phase += (distance / (this.sheet ? SPRITE_STRIDE : STRIDE)) * Math.PI * 2;
     const after = landing();
     if (after !== before && p.walk > 0.1) this.onStep?.(after % 2 === 0 ? 1 : -1);
     // Bring the feet back together once she has stopped.
@@ -129,15 +146,16 @@ export class WitchView {
 
     this.sinceDrawn += dt;
     const busy = p.walk > 0.02 || casting;
-    if (this.sinceDrawn >= (busy ? REDRAW_MOVING : REDRAW_IDLE)) {
+    if (this.sheet) this.showSprite(this.sheet);
+    else if (this.sinceDrawn >= (busy ? REDRAW_MOVING : REDRAW_IDLE)) {
       this.sinceDrawn = 0;
       this.redraw();
     }
     const { crystal } = this;
 
     // Dead, she topples sideways into the snow.
-    this.fallen = this.dead ? Math.min(1, this.fallen + dt * 2.6) : 0;
-    const drop = this.fallen * this.fallen;
+    this.fallen = this.dead ? Math.min(1, this.fallen + dt * (this.sheet ? 1 / FALL : 2.6)) : 0;
+    const drop = this.sheet ? 0 : this.fallen * this.fallen;
     const side = Math.cos(p.bodyYaw) >= 0 ? 1 : -1;
     this.sprite.setPosition(x - side * drop * 26, y).setRotation(side * drop * 1.45).setDepth(depth);
     this.hurt = Math.max(0, this.hurt - dt);
@@ -149,6 +167,24 @@ export class WitchView {
       .setDepth(depth + 0.003)
       .setScale(0.2 + (p.thrust + p.raise) * 0.25)
       .setAlpha(this.dead ? 0 : 0.75 + Math.sin(p.time * 3.1) * 0.15);
+  }
+
+  /** Pick the sprite that fits what she's doing. */
+  private showSprite(sheet: SpriteSheet): void {
+    const p = this.pose;
+    const stride = Phaser.Math.Wrap((p.phase - Math.PI / 2) / (Math.PI * 2) + 0.5, 0, 1);
+    const cast = Math.max(p.thrust, p.raise);
+    let frame: string;
+    if (this.dead) frame = sheet.at('death', p.bodyYaw, this.fallen);
+    else if (p.walk > 0.5 && cast > 0.3) frame = sheet.at('moveraise', p.bodyYaw, stride);
+    else if (p.walk > 0.7) frame = sheet.at('move', p.bodyYaw, stride);
+    else if (cast > 0.08) frame = sheet.at(p.raise > p.thrust ? 'raise' : 'thrust', p.bodyYaw, cast);
+    // Setting off and stopping pass through a smaller stride.
+    else if (p.walk > 0.15) frame = sheet.at('ease', p.bodyYaw, stride);
+    else frame = sheet.at('idle', p.bodyYaw, (p.time / BREATH) % 1);
+    if (this.sprite.frame.name !== frame) this.sprite.setFrame(frame, false, false);
+    const [x, y] = sheet.tip(frame);
+    this.crystal = { x, y };
   }
 
   private redraw(): void {

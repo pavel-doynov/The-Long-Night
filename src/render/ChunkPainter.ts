@@ -12,7 +12,7 @@ const OVERLAP = 4;
  */
 export class ChunkPainter {
   private readonly chunks: Phaser.GameObjects.RenderTexture[] = [];
-  private readonly queue: { key: string; x: number; y: number; reach: number; cfg: Phaser.Types.Textures.StampConfig }[] = [];
+  private readonly queue: { key: string; frame?: string; x: number; y: number; reach: number; cfg: Phaser.Types.Textures.StampConfig }[] = [];
 
   constructor(scene: Phaser.Scene, area: { left: number; right: number; top: number; bottom: number }, background: number) {
     for (let y = area.top; y < area.bottom; y += CHUNK - OVERLAP) {
@@ -28,8 +28,8 @@ export class ChunkPainter {
   }
 
   /** Queue a stamp. `reach` is how far from its centre it can draw, px. */
-  stamp(key: string, x: number, y: number, reach: number, cfg: Phaser.Types.Textures.StampConfig): void {
-    this.queue.push({ key, x, y, reach, cfg: { ...cfg, skipBatch: true } });
+  stamp(key: string, x: number, y: number, reach: number, cfg: Phaser.Types.Textures.StampConfig, frame?: string): void {
+    this.queue.push({ key, frame, x, y, reach, cfg: { ...cfg, skipBatch: true } });
   }
 
   paint(): void {
@@ -37,7 +37,7 @@ export class ChunkPainter {
       rt.beginDraw();
       for (const q of this.queue) {
         if (q.x + q.reach < rt.x || q.x - q.reach > rt.x + rt.width || q.y + q.reach < rt.y || q.y - q.reach > rt.y + rt.height) continue;
-        rt.stamp(q.key, undefined, q.x - rt.x, q.y - rt.y, q.cfg);
+        rt.stamp(q.key, q.frame, q.x - rt.x, q.y - rt.y, q.cfg);
       }
       rt.endDraw();
     }

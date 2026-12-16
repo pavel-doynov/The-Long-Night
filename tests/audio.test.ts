@@ -24,6 +24,16 @@ describe('sounds', () => {
         let biggest = 0;
         for (let i = 1; i < s.length; i++) biggest = Math.max(biggest, Math.abs(s[i] - s[i - 1]));
         expect(Math.abs(s[0] - s[s.length - 1])).toBeLessThanOrEqual(biggest);
+        // It never fades so far that it seems to stop: that reads as a broken sound.
+        const span = Math.round(s.length / 96);
+        const loudness: number[] = [];
+        for (let from = 0; from + span <= s.length; from += span) {
+          let power = 0;
+          for (let i = from; i < from + span; i++) power += s[i] ** 2;
+          loudness.push(Math.sqrt(power / span));
+        }
+        const usual = loudness.reduce((x, y) => x + y, 0) / loudness.length;
+        expect(Math.min(...loudness)).toBeGreaterThan(usual * 0.6);
       } else {
         expect(Math.abs(s[0])).toBeLessThan(0.1);
         expect(Math.abs(s[s.length - 1])).toBeLessThan(0.02);

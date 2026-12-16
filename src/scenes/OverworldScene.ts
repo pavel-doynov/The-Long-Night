@@ -5,9 +5,11 @@ import { lerpColor } from '../render/canvas';
 import { DEPTH } from '../render/depths';
 import { marginTreeAt, paintGround, VOID_COLOR } from '../render/GroundPainter';
 import { depthAt, worldToScreen } from '../render/iso';
-import { buildStructureArt } from '../render/structures';
-import { LIGHT_HEIGHT, setAnchor, TREE_VARIANTS } from '../render/textures';
+import { addProp, buildingArt } from '../render/spriteArt';
+import { buildStructureArt, type StructureArt } from '../render/structures';
+import { LIGHT_HEIGHT, TREE_VARIANTS } from '../render/textures';
 import type { Level } from '../sim/session';
+import type { Structure } from '../world/mapLoader';
 import { PlayScene, type Look } from './PlayScene';
 
 /** Tiles of decorative forest drawn outside the playable map. */
@@ -16,7 +18,7 @@ const FOREST_MARGIN = 8;
 /** The village: moonlight, snow, houses and forest. */
 export class OverworldScene extends PlayScene<Extract<Level, { kind: 'village' }>> {
   protected readonly ambience = 'wind' as const;
-  protected readonly step = 'stepSnow' as const;
+  protected readonly steps = ['stepSnow1', 'stepSnow2', 'stepSnow3'] as const;
   protected readonly look: Look = {
     ambient: 0x6573a0,
     background: VOID_COLOR,
@@ -54,9 +56,21 @@ export class OverworldScene extends PlayScene<Extract<Level, { kind: 'village' }
     this.atmosphere.update(dt, x, y);
   }
 
+  /** A rendered building where there is one for this footprint, or else one drawn in code. */
+  private structureArt(s: Structure, index: number): StructureArt {
+    const ready = buildingArt(s.kind, s.w, s.h);
+    if (!ready) return buildStructureArt(this, s, index);
+    const { x, y } = s;
+    return {
+      ...ready,
+      lights: ready.lights.map((l) => ({ ...l, x: l.x + x, y: l.y + y })),
+      chimney: ready.chimney && { ...ready.chimney, x: ready.chimney.x + x, y: ready.chimney.y + y },
+    };
+  }
+
   private buildStructures(): void {
     this.level.map.structures.forEach((s, i) => {
-      const art = buildStructureArt(this, s, i);
+      const art = this.structureArt(s, i);
       const p = worldToScreen(s.x, s.y);
       const depth = this.sorter.addStructure(s);
       const img = this.add.image(p.x, p.y, art.key).setOrigin(art.originX, art.originY).setDepth(depth);
@@ -102,7 +116,7 @@ export class OverworldScene extends PlayScene<Extract<Level, { kind: 'village' }
         const v = variant[i];
         const c = worldToScreen(x + 0.5, y + 0.5);
         const depth = this.sorter.depthFor(x + 0.5, y + 0.5);
-        const add = (key: string, anchor = key) => setAnchor(this.add.image(c.x, c.y, key), anchor).setDepth(depth);
+        const add = (key: string, anchor = key) => addProp(this, c.x, c.y, key, anchor).setDepth(depth);
 
         switch (def.prop) {
           case 'tree': {
@@ -165,7 +179,7 @@ export class OverworldScene extends PlayScene<Extract<Level, { kind: 'village' }
       .setScale(1.5, 0.95)
       .setAlpha(0.3)
       .setDepth(DEPTH.groundFx);
-    setAnchor(this.add.image(sx, sy, 'campfire'), 'campfire').setDepth(depth);
+    addProp(this, sx, sy, 'campfire').setDepth(depth);
     this.buildFire(sx, sy - 1, depth);
     this.lighting.add({ x: wx, y: wy, z: LIGHT_HEIGHT.campfire, color: 0xffb878, radius: 320, intensity: 1, flicker: true });
   }
@@ -181,7 +195,7 @@ export class OverworldScene extends PlayScene<Extract<Level, { kind: 'village' }
         const f = Math.min(1, out / FOREST_MARGIN);
         const v = Math.floor((((x * 73856093) ^ (y * 19349663)) >>> 0) % 997);
         const c = worldToScreen(x + 0.5, y + 0.5);
-        const img = setAnchor(this.add.image(c.x, c.y, `tree_${v % (TREE_VARIANTS - 1)}`), 'tree')
+        const img = addProp(this, c.x, c.y, `tree_${v % (TREE_VARIANTS - 1)}`, 'tree')
           .setScale(0.9 + (v % 6) * 0.05)
           .setFlipX((v & 1) !== 0)
           .setTint(lerpColor(0xffffff, VOID_COLOR, Math.pow(f, 0.7) * 0.9))
@@ -194,7 +208,7 @@ export class OverworldScene extends PlayScene<Extract<Level, { kind: 'village' }
   private buildDecor(): void {
     for (const d of this.level.map.decor) {
       const c = worldToScreen(d.x, d.y);
-      setAnchor(this.add.image(c.x, c.y, d.kind), d.kind)
+      addProp(this, c.x, c.y, d.kind)
         .setFlipX((d.variant & 1) !== 0)
         .setScale(0.8 + (d.variant % 5) * 0.08)
         .setDepth(this.sorter.depthFor(d.x, d.y));

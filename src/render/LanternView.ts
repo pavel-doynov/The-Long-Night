@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import type { Lantern } from '../sim/world';
 import { worldToScreen } from './iso';
 import type { LightLayer } from './LightLayer';
+import { showProp } from './spriteArt';
 import { LIGHT_HEIGHT } from './textures';
 
 /** A lantern shrine: cold and dark until lit, then a beacon. */
@@ -56,7 +57,7 @@ export class LanternView {
     const { lantern } = this;
     if (lantern.lit && !this.lit) {
       this.lit = true;
-      this.sprite.setTexture('shrine_lit');
+      showProp(this.sprite, 'shrine_lit', 'shrine_lit');
       this.lights.add({ x: lantern.x, y: lantern.y, z: LIGHT_HEIGHT.shrine * 0.5, color: 0xffdca0, radius: 360, intensity: 1, flicker: true });
       this.hovered = !hovered; // its label has changed
     }

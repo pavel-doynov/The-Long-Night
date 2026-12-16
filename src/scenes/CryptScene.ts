@@ -4,7 +4,7 @@ import { CRYPT_ORIGIN, generateCryptTextures, paintCryptFloor, WALL_LOW, WALL_TA
 import { wallHeight } from '../world/cryptGen';
 import { DEPTH } from '../render/depths';
 import { worldToScreen } from '../render/iso';
-import { setAnchor } from '../render/textures';
+import { addProp, propStamp } from '../render/spriteArt';
 import { hash2 } from '../sim/rng';
 import type { Level } from '../sim/session';
 import { PlayScene, type Look } from './PlayScene';
@@ -14,7 +14,7 @@ const BACKGROUND = 0x05060c;
 /** The catacombs under the church. Almost no light but your own. */
 export class CryptScene extends PlayScene<Extract<Level, { kind: 'crypt' }>> {
   protected readonly ambience = 'drone' as const;
-  protected readonly step = 'stepStone' as const;
+  protected readonly steps = ['stepStone1', 'stepStone2', 'stepStone3'] as const;
   protected readonly look: Look = {
     ambient: 0x10131f,
     background: BACKGROUND,
@@ -44,9 +44,11 @@ export class CryptScene extends PlayScene<Extract<Level, { kind: 'crypt' }>> {
 
     const place = (key: string, x: number, y: number) => {
       const p = worldToScreen(x, y);
+      const depth = this.sorter.depthFor(x, y);
+      if (propStamp(key)) return addProp(this, p.x, p.y, key).setDepth(depth);
       const [ox, oy] = CRYPT_ORIGIN[key];
       const img = this.add.image(p.x, p.y, key);
-      return img.setOrigin(ox / img.width, oy / img.height).setDepth(this.sorter.depthFor(x, y));
+      return img.setOrigin(ox / img.width, oy / img.height).setDepth(depth);
     };
     for (const [x, y] of map.pillars) this.occluders.add(place('crypt_pillar', x + 0.5, y + 0.5), 0.1);
     for (const [x, y] of map.coffins) place('crypt_coffin', x + 0.5, y + 0.5).setFlipX(hash2(x, y, 3) < 0.5);
@@ -74,7 +76,7 @@ export class CryptScene extends PlayScene<Extract<Level, { kind: 'crypt' }>> {
     if (map.lantern) {
       const [x, y] = map.lantern;
       const p = worldToScreen(x + 0.5, y + 0.5);
-      const img = setAnchor(this.add.image(p.x, p.y, 'shrine_unlit'), 'shrine_unlit').setDepth(this.sorter.depthFor(x + 0.5, y + 0.5));
+      const img = addProp(this, p.x, p.y, 'shrine_unlit').setDepth(this.sorter.depthFor(x + 0.5, y + 0.5));
       this.shrineSprites.set(`${x},${y}`, img);
       this.occluders.add(img, 0.3);
     }
@@ -91,10 +93,9 @@ export class CryptScene extends PlayScene<Extract<Level, { kind: 'crypt' }>> {
         if (!height) continue;
         const h = height === 'low' ? WALL_LOW : WALL_TALL;
         const p = worldToScreen(x + 0.5, y + 0.5);
-        this.add
-          .image(p.x, p.y, wallKey(depth, height === 'tall', Math.floor(hash2(x, y, 9) * 4)))
-          .setOrigin(0.5, (17 + h) / (34 + h))
-          .setDepth(this.sorter.depthFor(x + 0.5, y + 0.5));
+        const key = wallKey(depth, height === 'tall', Math.floor(hash2(x, y, 9) * 4));
+        const img = propStamp(key) ? addProp(this, p.x, p.y, key) : this.add.image(p.x, p.y, key).setOrigin(0.5, (17 + h) / (34 + h));
+        img.setDepth(this.sorter.depthFor(x + 0.5, y + 0.5));
       }
     }
   }

@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import type { Item, Rarity } from '../sim/items';
+import { propStamp } from './spriteArt';
 import { canvasTexture, ellipse, fillPoly, linear, radial, shade, strokePoly, tracePath, type Ctx, type Pt } from './canvas';
 
 /** Icons are designed on a grid of 40 px per bag cell, and drawn larger so they stay sharp. */
@@ -279,18 +280,24 @@ function ringShape(ctx: Ctx, light: string, dark: string): void {
   line(ctx, [[27, 16], [30, 20]], '#ffffff', 1.8);
 }
 
-/** Texture key for an item's icon, drawing it the first time. */
+/** Texture key for an item's icon in the bag, making it the first time. */
 export function itemIcon(scene: Phaser.Scene, item: Pick<Item, 'base' | 'rarity' | 'w' | 'h'>): string {
   const special = item.rarity === 'legendary';
-  const key = `item_${item.base}${special ? '_legendary' : ''}`;
+  const photo = propStamp(`item_${item.base}`);
+  const key = `${photo ? 'photo' : 'item'}_${item.base}${special ? '_legendary' : ''}`;
   if (!scene.textures.exists(key)) {
     const draw = ICONS[item.base];
-    if (!draw) throw new Error(`No icon for item base "${item.base}"`);
+    if (!draw && !photo) throw new Error(`No icon for item base "${item.base}"`);
     canvasTexture(scene, key, item.w * UNIT * RES, item.h * UNIT * RES, (ctx) => {
       if (special) {
         const [w, h] = [item.w * UNIT * RES, item.h * UNIT * RES];
         ctx.fillStyle = radial(ctx, w / 2, h / 2, Math.max(w, h) * 0.55, [[0, 'rgba(255,170,70,0.65)'], [1, 'rgba(255,130,30,0)']]);
         ctx.fillRect(0, 0, w, h);
+      }
+      if (photo) {
+        const f = scene.textures.getFrame(photo.texture, photo.frame);
+        if (f) ctx.drawImage(f.source.image as HTMLImageElement, f.cutX, f.cutY, f.cutWidth, f.cutHeight, 0, 0, item.w * UNIT * RES, item.h * UNIT * RES);
+        return;
       }
       ctx.scale(RES, RES);
       draw(ctx);
@@ -393,6 +400,12 @@ export function generateLootTextures(scene: Phaser.Scene): void {
     ctx.globalCompositeOperation = 'destination-in';
     ctx.fillStyle = linear(ctx, 0, 0, 48, 0, [[0, 'rgba(0,0,0,0)'], [0.5, 'rgba(0,0,0,1)'], [1, 'rgba(0,0,0,0)']]);
     ctx.fillRect(0, 0, 48, 200);
+    // Fades out where it meets the ground, instead of stopping at a line
+    ctx.save();
+    ctx.globalCompositeOperation = 'destination-out';
+    ctx.fillStyle = linear(ctx, 0, 176, 0, 200, [[0, 'rgba(0,0,0,0)'], [1, 'rgba(0,0,0,1)']]);
+    ctx.fillRect(0, 176, 48, 24);
+    ctx.restore();
   });
 }
 

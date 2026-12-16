@@ -3,3 +3,5 @@ dist/
 *.log
 .vite/
 coverage/
+# Unpacked 3D model packs: free to use, but some may not be passed on.
+art-src/

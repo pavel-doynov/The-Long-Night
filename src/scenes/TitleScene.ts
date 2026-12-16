@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import { sounds } from '../audio/Sounds';
 import { canvasTexture, ellipse, fillPoly, linear, radial, type Pt } from '../render/canvas';
 import { Snowfall } from '../render/Snowfall';
+import { titleArt } from '../render/spriteArt';
 import type { SaveStore } from '../save';
 import { Rng } from '../sim/rng';
 import { Session, type SaveGame, type SessionData } from '../sim/session';
@@ -37,8 +38,9 @@ export class TitleScene extends Phaser.Scene {
     this.sure = this.starting = false;
     this.buttons = [];
     this.cameras.main.setBackgroundColor('#0a1020').setScroll(0, 0);
-    if (!this.textures.exists('title_back')) paintBackdrop(this);
-    this.back = this.add.image(0, 0, 'title_back');
+    const picture = titleArt(this) ?? 'title_back';
+    if (!this.textures.exists(picture)) paintBackdrop(this);
+    this.back = this.add.image(0, 0, picture);
     this.snow = new Snowfall(this, 5);
     sounds.ambience('wind');
 

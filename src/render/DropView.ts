@@ -4,6 +4,7 @@ import { UNWRAP_SECONDS, type Drop } from '../sim/world';
 import { worldToScreen } from './iso';
 import { itemIcon } from './itemArt';
 import type { Light, LightLayer } from './LightLayer';
+import { propStamp } from './spriteArt';
 
 const LAND_SECONDS = 0.42;
 const PRESENT_SCALE = 0.5;
@@ -23,6 +24,8 @@ export class DropView {
   x = 0;
   y = 0;
   private readonly sprite: Phaser.GameObjects.Image;
+  /** Where it touches the ground in its picture, when that isn't an item's icon. */
+  private foot?: { originX: number; originY: number };
   private readonly beam?: Phaser.GameObjects.Image;
   private readonly light?: Light;
   private readonly color: string;
@@ -43,7 +46,10 @@ export class DropView {
     const rarity = item?.rarity ?? 'common';
     this.color = defs.rarities[rarity].color;
     this.shown = drop.kind;
-    this.sprite = scene.add.image(0, 0, drop.kind === 'coins' ? 'coins' : drop.kind === 'present' ? `present_${rarity}` : itemIcon(scene, item!));
+    const key = drop.kind === 'coins' ? 'coins' : drop.kind === 'present' ? `present_${rarity}` : itemIcon(scene, item!);
+    const rendered = propStamp(drop.kind === 'item' ? `drop_${item!.base}` : key);
+    this.foot = rendered;
+    this.sprite = scene.add.image(0, 0, rendered?.texture ?? key, rendered?.frame);
     if (item && (rarity === 'rare' || rarity === 'legendary')) {
       const tint = Phaser.Display.Color.HexStringToColor(this.color).color;
       this.beam = scene.add.image(0, 0, 'beam').setOrigin(0.5, 1).setTint(tint).setBlendMode(Phaser.BlendModes.ADD);
@@ -81,7 +87,9 @@ export class DropView {
 
     if (this.shown !== d.kind) {
       this.shown = d.kind;
-      this.sprite.setTexture(itemIcon(this.scene, d.item!));
+      const lying = propStamp(`drop_${d.item!.base}`);
+      this.foot = lying;
+      this.sprite.setTexture(lying?.texture ?? itemIcon(this.scene, d.item!), lying?.frame);
       this.label.setText(this.name());
       this.pop = 1;
     }
@@ -91,17 +99,24 @@ export class DropView {
     const depth = depthFor(wx, wy);
     const s = this.sprite.setDepth(depth).setRotation(0);
     if (d.kind === 'coins') {
-      s.setOrigin(0.5, 0.7).setScale(0.5).setPosition(p.x, p.y - toss);
+      s.setOrigin(this.foot?.originX ?? 0.5, this.foot?.originY ?? 0.7).setScale(0.5).setPosition(p.x, p.y - toss);
     } else if (d.kind === 'present') {
       // Bounce once on landing; while opening, shake harder and harder and swell up.
       const since = d.age - LAND_SECONDS;
       const bounce = since > 0 && since < 0.22 ? Math.sin((since / 0.22) * Math.PI) * 5 : 0;
       const open = d.opening === null ? 0 : 1 - d.opening / UNWRAP_SECONDS;
       const squash = open * 0.16 * Math.abs(Math.sin(this.time * 24));
-      s.setOrigin(0.5, 0.8)
+      s.setOrigin(this.foot?.originX ?? 0.5, this.foot?.originY ?? 0.8)
         .setScale(PRESENT_SCALE * (1 + open * 0.28 + squash), PRESENT_SCALE * (1 + open * 0.28 - squash))
         .setRotation(Math.sin(this.time * 46) * 0.16 * open)
         .setPosition(p.x, p.y - toss - bounce);
+    } else if (this.foot) {
+      // Lying on the ground, after one flip through the air out of its wrapping
+      const leap = Math.sin(Math.min(1, 1 - this.pop) * Math.PI) * 34 * (this.pop > 0 ? 1 : 0);
+      s.setOrigin(this.foot.originX, this.foot.originY)
+        .setScale(0.5 * (1 + this.pop * 0.5))
+        .setRotation(this.pop * this.pop * 6.28)
+        .setPosition(p.x, p.y - toss - leap);
     } else {
       const scale = ITEM_SIZE / Math.max(s.width, s.height);
       const leap = Math.sin(Math.min(1, 1 - this.pop) * Math.PI) * 34 * (this.pop > 0 ? 1 : 0);

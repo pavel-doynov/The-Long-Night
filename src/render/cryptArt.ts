@@ -4,6 +4,7 @@ import type { CryptFloor } from '../world/cryptGen';
 import { canvasTexture, ellipse, fillPoly, linear, radial, shade, strokePoly, tracePath, type Ctx, type Pt } from './canvas';
 import { ChunkPainter } from './ChunkPainter';
 import { worldToScreen } from './iso';
+import { propStamp } from './spriteArt';
 
 /** Wall heights in px. Walls behind the action stand tall; those in front are cut low so they hide nothing. */
 export const WALL_TALL = 66;
@@ -36,6 +37,8 @@ export const CRYPT_ORIGIN: Record<string, readonly [number, number]> = {
 
 /** Textures for one floor of the crypt. */
 export function generateCryptTextures(scene: Phaser.Scene, depth: number): void {
+  // Nothing to draw when there's rendered art for it.
+  if (propStamp(wallKey(depth, true, 0))) return;
   const stone = STONE[depth - 1];
   const rng = new Rng(500 + depth);
   for (let v = 0; v < WALL_VARIANTS; v++) {
@@ -141,7 +144,12 @@ export function paintCryptFloor(scene: Phaser.Scene, map: CryptFloor, depth: num
   const each = (fn: (x: number, y: number, c: { x: number; y: number }) => void) => {
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (isFloor(x, y)) fn(x, y, worldToScreen(x + 0.5, y + 0.5));
   };
-  each((x, y, c) => painter.stamp(`crypt_floor_${Math.floor(hash2(x, y, depth) * FLOOR_VARIANTS)}`, c.x, c.y, 40, {}));
+  each((x, y, c) => {
+    const v = Math.floor(hash2(x, y, depth) * FLOOR_VARIANTS);
+    const slab = propStamp(`crypt_floor_${depth}_${v}`);
+    if (slab) painter.stamp(slab.texture, c.x, c.y, 40, { originX: slab.originX, originY: slab.originY }, slab.frame);
+    else painter.stamp(`crypt_floor_${v}`, c.x, c.y, 40, {});
+  });
   // Old stains, frost, and on the last floor, soot
   each((x, y, c) => {
     const roll = hash2(x, y, 77 + depth);
