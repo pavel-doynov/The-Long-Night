@@ -164,7 +164,9 @@ export async function fitGear(f, own) {
       skirts[skirts.length - 1].fur = hemFur;
       objects.push(hemFur);
     }
-    add(key, objects, { replaces: /Female_Ranger_(Body|Arms|Legs)|Elf_Female|coat/ });
+    // Her own knee-high boots are bulkier than the skirt is wide: left in, they poke holes in it, and
+    // whatever boots she wears show through. Her feet still show below the hem, from the boots layer.
+    add(key, objects, { replaces: /Female_Ranger_(Body|Arms|Legs|Feet)|Elf_Female|coat/ });
     return objects;
   };
   const robe = await garment('chest_patchedRobe', 'Outfits/Female_Peasant.gltf', (h, s, l) => [0.62, 0.42, l * 0.95], { skirt: 0x47609c, hem: 0x9db6e4, length: 0.82 });
@@ -245,10 +247,13 @@ export async function fitGear(f, own) {
     pieces,
     /** Shape what moves on its own: skirts, held weapons, swaying hats. */
     dress({ walk, phase, raise, thrust, down, step, legs, hips, sway }) {
-      for (const { d, fur, length } of skirts) {
-        d.shape({ at: V(hips.x, hips.y + 0.14, hips.z), blow: walk * (0.24 + step * 0.07) + raise * 0.05, wave: walk ? phase * 2 + 0.4 : phase, ripple: 0.016, clear: legs });
+      for (const { d, fur } of skirts) {
+        d.shape({ at: V(hips.x, hips.y + 0.14, hips.z), blow: walk * (0.24 + step * 0.07) + raise * 0.05, wave: walk ? phase * 2 + 0.4 : phase, ripple: 0.016, wrap: legs });
         if (fur) {
-          fur.position.set(hips.x, hips.y + 0.14 - length + 0.01, hips.z - walk * 0.06);
+          // The fur follows the hem as the stride pushes it out.
+          const h = d.hem();
+          fur.position.set(h.x, h.y + 0.01, h.z);
+          fur.scale.set(h.w / 0.3, 1, h.d / (0.3 * 0.84));
           fur.rotation.x = -walk * 0.12;
         }
       }

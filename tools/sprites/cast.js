@@ -68,6 +68,9 @@ export function fasten(fig, obj, bone) {
 export const cloth = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.85, side: THREE.DoubleSide, ...extra });
 
 /** A hanging sheet of cloth around the body, open at the front. Its shape is worked out for every pose. */
+/** How far a leg reaches the cloth round it: up and down, to the side, and how thick it is in its boot. */
+const WRAP = { height: 0.2, width: 0.15, leg: 0.1 };
+
 export class Drape {
   constructor(mat, { top, bottom, rTop, rBottom, open, flat = 0.75, cols = 36, rows = 18, hem, rag = 0 }) {
     Object.assign(this, { top, bottom, rTop, rBottom, open, flat, cols, rows, rag });
@@ -90,8 +93,25 @@ export class Drape {
     }
   }
 
-  /** @param blow how far it trails behind @param wave 0..1 phase of the ripple @param at centre of the top edge */
-  shape({ at, blow = 0, wave = 0, ripple = 0.02, lean = 0, clear = [] }) {
+  /** Where its hem is now: middle, half its width and half its depth. */
+  hem() {
+    const pos = this.geo.attributes.position;
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity, y = 0;
+    for (let c = 0; c <= this.cols; c++) {
+      const i = this.rows * (this.cols + 1) + c;
+      x0 = Math.min(x0, pos.getX(i)); x1 = Math.max(x1, pos.getX(i));
+      z0 = Math.min(z0, pos.getZ(i)); z1 = Math.max(z1, pos.getZ(i));
+      y += pos.getY(i) / (this.cols + 1);
+    }
+    return { x: (x0 + x1) / 2, y, z: (z0 + z1) / 2, w: (x1 - x0) / 2, d: (z1 - z0) / 2 };
+  }
+
+  /**
+   * @param blow how far it trails behind @param wave 0..1 phase of the ripple @param at centre of the top edge
+   * @param clear points the back of it is swept behind (an open cape over her legs)
+   * @param wrap points it must go round, all the way round (a closed skirt round her striding legs)
+   */
+  shape({ at, blow = 0, wave = 0, ripple = 0.02, lean = 0, clear = [], wrap = [] }) {
     const pos = this.geo.attributes.position;
     const len = this.top - this.bottom;
     for (let r = 0; r <= this.rows; r++) {
@@ -113,7 +133,22 @@ export class Drape {
           const want = p.z - 0.13;
           if (near > 0 && z > want) z = Math.max(lerp(z, want, Math.min(1, near * 1.6)), base - 0.34);
         }
-        pos.setXYZ(r * (this.cols + 1) + c, x, y, z);
+        // Pushed out wherever a leg would poke through, so a stride swings the cloth instead.
+        let out = 1;
+        const ox = x - at.x;
+        const oz = z - at.z;
+        const from = Math.hypot(ox, oz);
+        if (from > 1e-6) for (const p of wrap) {
+          const ux = ox / from;
+          const uz = oz / from;
+          const dx = p.x - at.x;
+          const dz = p.z - at.z;
+          const side = Math.abs(dx * -uz + dz * ux);
+          const near = Math.max(0, 1 - Math.abs(y - p.y) / WRAP.height) * Math.max(0, 1 - side / WRAP.width);
+          const want = dx * ux + dz * uz + WRAP.leg;
+          if (near > 0 && want > from * out) out = Math.max(out, lerp(1, want / from, Math.min(1, near * 1.8)));
+        }
+        pos.setXYZ(r * (this.cols + 1) + c, at.x + ox * out, y, at.z + oz * out);
       }
     }
     pos.needsUpdate = true;
@@ -256,6 +291,8 @@ export async function witch() {
     for (const m of body) {
       m.userData.own ??= m.material;
       m.material = piece ? holdout : m.userData.own;
+      // She must be drawn before the piece: once a pixel is painted she can't take it back.
+      m.renderOrder = piece ? -1 : 0;
       m.userData.hidden = !!piece?.replaces?.test(m.name);
     }
     for (const p of Object.values(gear.pieces)) for (const o of p.objects) o.visible = p === piece;
@@ -264,6 +301,7 @@ export async function witch() {
     for (const o of overcoat) {
       o.userData.own ??= o.material;
       o.material = piece && piece.key !== 'chest_witch' ? holdout : o.userData.own;
+      o.renderOrder = piece && piece.key !== 'chest_witch' ? -1 : 0;
     }
   };
   show(null);
