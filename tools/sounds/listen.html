@@ -1,0 +1,325 @@
+<!doctype html>
+<!--
+  Compare the game's made-up sounds with real recordings before choosing any.
+  Open it through the dev server: http://localhost:5173/tools/sounds/listen.html
+  The recordings are Freesound's previews. CC0: free for any use. CC-BY: free for any use, with the
+  author's name in the credits.
+-->
+<meta charset="utf-8" />
+<title>Sounds: now and recorded</title>
+<style>
+  body { background: #10162a; color: #e6e9f2; font: 15px/1.4 Georgia, serif; max-width: 960px; margin: 24px auto; padding: 0 16px 90px; }
+  h1 { font-size: 24px; margin: 0 0 4px; }
+  .lead { color: #a9b5d4; margin: 0 0 10px; }
+  .bar { display: flex; gap: 14px; align-items: center; color: #a9b5d4; margin-bottom: 8px; }
+  section { background: #182039; border: 1px solid #2c3658; border-radius: 8px; padding: 12px 14px; margin: 12px 0; }
+  h2 { font-size: 17px; margin: 0 0 2px; color: #ffd98a; }
+  .note { color: #8f9cc2; font-size: 13px; margin: 0 0 8px; }
+  .row { display: flex; align-items: center; gap: 10px; padding: 5px 0; border-top: 1px solid #222b48; }
+  button.play { width: 34px; height: 30px; border-radius: 6px; border: 1px solid #47548a; background: #24305a; color: #fff; cursor: pointer; font-size: 14px; flex: none; }
+  button.play:hover { background: #33427a; }
+  .name { flex: 1; }
+  .name small { color: #8f9cc2; }
+  .now .name { color: #ffb0a0; }
+  .picked .name::before { content: '★ '; color: #ffd98a; }
+  .lvl { width: 76px; text-align: right; color: #8f9cc2; font-size: 13px; flex: none; }
+  .tag { font-size: 12px; padding: 1px 6px; border-radius: 4px; flex: none; }
+  .cc0 { background: #1f4d36; color: #bff0d0; }
+  .ccby { background: #4d3d1f; color: #f5ddb0; }
+  label.pick { cursor: pointer; user-select: none; color: #a9b5d4; flex: none; }
+  label.pick input { transform: scale(1.3); margin-right: 6px; vertical-align: -2px; }
+  #summary { position: fixed; left: 50%; transform: translateX(-50%); bottom: 10px; width: min(928px, calc(100% - 32px)); box-sizing: border-box; background: #0b1020; border: 1px solid #b8924e; border-radius: 8px; padding: 10px 14px; }
+  #summary code { color: #ffd98a; }
+  a { color: #8fc6ff; }
+</style>
+<h1>Now, and recorded</h1>
+<p class="lead">
+  The first row in each section is what the game plays now. Every recording plays at the same loudness as that sound
+  does in the game, so you can compare them fairly (the number shows how much it was turned down, or up).
+  ★ marks what you picked. In the sections already in the game, the first row plays the game's sound now: a recording if it has one. Tick the ones you like; you can tick more than one, and the game switches between
+  them so none repeats.
+</p>
+<div class="bar">
+  <label>Page volume <input id="vol" type="range" min="0.5" max="6" step="0.1" value="2.5" /></label>
+  <span><span class="tag cc0">CC0</span> free, no credit</span>
+  <span><span class="tag ccby">CC-BY</span> free, author's name in the credits</span>
+</div>
+<div id="list"></div>
+<div id="summary">Your picks: <code id="picks">none yet</code></div>
+
+<script type="module">
+  import { render } from '/src/audio/synth.ts';
+  import { RECIPES } from '/src/audio/recipes.ts';
+  import { SOUND_FILES, shape } from '/src/audio/Sounds.ts';
+
+  const fs = (id, title, by, dur, path, lic = 'CC0', picked = false) => ({ id, title, by, dur, mp3: `https://cdn.freesound.org/previews/${path}-hq.mp3`, lic, picked });
+
+  /** Each group: its key, what it's for, the game's sounds now, a note, and the recordings to try. */
+  const GROUPS = [
+    ['--', 'Already in the game'],
+    ['levelUp', 'Levelling up', ['levelUp'], 'Your pick is in the game, a step quieter.', [
+      fs(646114, 'Level-Up', 'crunchymaniac', 2.34, '646/646114_14161761', 'CC0'),
+      fs(198850, 'Chime Glissando', 'bone666138', 2.35, '198/198850_285997', 'CC-BY'),
+      fs(452379, 'Small Bell #2', 'steffcaffrey', 1.94, '452/452379_1844073', 'CC0'),
+      fs(873548, 'Cozy chime, synth (Christmas Bells)', 'packsmithy', 0.78, '873/873548_19332696', 'CC-BY'),
+      fs(482618, 'Sleigh Bells 2_6', 'Joao_Janz', 0.75, '482/482618_9961300', 'CC0', true),
+      fs(810753, 'Level Up 01', 'mokasza', 1.56, '810/810753_17437502', 'CC-BY'),
+      fs(810754, 'Level Up 02', 'mokasza', 1.56, '810/810754_17437502', 'CC-BY'),
+      fs(491668, 'Chimes 7', '_bliind', 1.26, '491/491668_2329414', 'CC-BY'),
+    ]],
+    ['dieSnow', 'A snowman falling apart', ['dieSnow'], 'Your pick is in the game, a step quieter.', [
+      fs(17149, 'lg earth5', 'lgarrett', 0.57, '17/17149_58726', 'CC-BY'),
+      fs(450848, 'snow block of snow, crunch', 'kyles', 0.6, '450/450848_612689', 'CC0', true),
+      fs(560961, 'Snowball Smash 1', 'Bricklover', 0.72, '560/560961_8919922', 'CC0'),
+      fs(560962, 'Snowball Smash 2', 'Bricklover', 0.48, '560/560962_8919922', 'CC0'),
+      fs(167081, 'JM_IMPACT_01b - Snow on cement', 'Julien_Matthey', 1.2, '167/167081_1535323', 'CC0'),
+      fs(420875, 'Gathering, Ice, A', 'InspectorJ', 1.28, '420/420875_5121236', 'CC-BY'),
+      fs(390666, 'CopoNieve', 'Tagiri', 0.34, '390/390666_7070220', 'CC-BY'),
+    ]],
+    ['ignite', 'Lighting a lantern', ['ignite'], 'Your pick is in the game, a step quieter.', [
+      fs(370362, 'Match Lighting Candle', 'devilqube', 1.35, '370/370362_4502575', 'CC0'),
+      fs(398448, 'Match Ignite (No Strike)', 'brachern', 0.85, '398/398448_3438463', 'CC0'),
+      fs(423811, 'Match strike 03', 'scalywhale', 1.42, '423/423811_2549846', 'CC0'),
+      fs(423777, 'Lighter', 'SomeoneCool15', 0.56, '423/423777_8326967', 'CC0'),
+      fs(386385, 'Torch - Ignite flame on soft', 'ldezem', 0.75, '386/386385_1655965', 'CC0'),
+      fs(546824, 'Fire Magic Whoosh', 'EminYILDIRIM', 0.87, '546/546824_10912485', 'CC-BY'),
+      fs(539972, 'Fire Burst Flash', 'Za-Games', 0.76, '539/539972_12029332', 'CC0', true),
+      fs(394406, 'match igniting', 'dobroide', 1.94, '394/394406_8043', 'CC-BY'),
+      fs(73263, 'whoosh.soft', 'junggle', 0.37, '73/73263_128404', 'CC-BY'),
+    ]],
+    ['dieCaroler', 'A caroler dying', ['dieCaroler'], 'Your pick is in the game, a step quieter.', [
+      fs(848208, 'Magical Airy Transition-Riser', 'mikiko850', 1.73, '848/848208_18554592', 'CC-BY', true),
+      fs(275142, 'Scary whoosh fx', 'tyops', 0.67, '275/275142_3914271', 'CC-BY'),
+      fs(876965, 'Soft whoosh, synth', 'packsmithy', 0.9, '876/876965_19332696', 'CC-BY'),
+      fs(512217, 'Poof in cloud', 'Mateusz_Chenc', 0.83, '512/512217_10756146', 'CC0'),
+      fs(714257, 'Puff of Smoke', 'qubodup', 0.5, '714/714257_71257', 'CC0'),
+      fs(714258, 'Cloud Poof', 'qubodup', 0.5, '714/714258_71257', 'CC-BY'),
+      fs(835916, 'Magic poof (fire)', 'designerschoice', 1.03, '835/835916_6951162', 'CC-BY'),
+      fs(511485, 'cartoon_wink_magic_sparkle', 'MLaudio', 1.27, '511/511485_6890478', 'CC0'),
+      fs(772867, 'spinning wind whoosh', 'jerry.berumen', 1.84, '772/772867_6753194', 'CC-BY'),
+      fs(171255, 'Sliding Trailer Woosh', 'qubodup', 1.63, '171/171255_71257', 'CC0'),
+    ]],
+    ['hurt', 'The witch being hit', ['hurt'], 'Your pick is in the game, a step quieter.', [
+      fs(496187, 'Light Body thud (on clothing)', 'JonasTisell', 0.33, '496/496187_3910073'),
+      fs(561835, 'Punching Cushion Softly', 'F.M.Audio', 0.15, '561/561835_7805242', 'CC-BY'),
+      fs(344669, 'Pillow Smash', 'daymonjlong', 0.64, '344/344669_5103151'),
+      fs(336495, 'LowHit_01', 'Faulkin', 0.16, '336/336495_5866833'),
+      fs(560961, 'Snowball Smash 1', 'Bricklover', 0.72, '560/560961_8919922'),
+      fs(560962, 'Snowball Smash 2', 'Bricklover', 0.48, '560/560962_8919922'),
+      fs(378059, 'sfx_snowball_hit-02', 'bajko', 0.96, '378/378059_2341984', 'CC0', true),
+      fs(420884, 'Impact, Ice, Small, B', 'InspectorJ', 0.59, '420/420884_5121236', 'CC-BY'),
+      fs(665085, 'cracking', 'sunflora', 0.65, '665/665085_10262644'),
+      fs(827664, 'Negative Spell Effect', 'qubodup', 0.42, '827/827664_71257'),
+      fs(877746, 'Shield block, synth', 'packsmithy', 0.77, '877/877746_19332696', 'CC-BY'),
+    ]],
+    ['blast', 'An imp exploding', ['blast'], 'Your pick is in the game, a step quieter.', [
+      fs(155235, 'Bomb - Small', 'Zangrutz', 1.74, '155/155235_2793595', 'CC-BY'),
+      fs(315826, 'small explosion', 'bevibeldesign', 1.01, '315/315826_4557960', 'CC0'),
+      fs(145788, 'Small Explosion', 'Cyberios', 0.52, '145/145788_2483826', 'CC0'),
+      fs(472688, 'Fire Burst', 'SilverIllusionist', 1, '472/472688_7395592', 'CC-BY'),
+      fs(431174, 'Fireball Explosion', 'Blankened', 1.08, '431/431174_6512859', 'CC0', true),
+      fs(207322, 'Short Explosion', 'animationIsaac', 1.43, '207/207322_2368212', 'CC0'),
+      fs(171971, 'Explosion, short', 'qubodup', 1.5, '171/171971_71257', 'CC0'),
+      fs(186955, 'explosion_small', 'ReadeOnly', 0.37, '186/186955_545448', 'CC0'),
+      fs(90143, 'steam_burst', 'pengo_au', 1.33, '90/90143_793892', 'CC0'),
+    ]],
+    ['moan', 'A ghoul when it sees you', ['moan'], 'Your pick is in the game, a step quieter.', [
+      fs(348307, 'Zombie Monster Growl 3', 'redafs', 1.6, '348/348307_6165769', 'CC-BY'),
+      fs(784769, 'Creature Groan Zombie Moan Grunt', 'AKkingStudio', 1.44, '784/784769_10842165', 'CC0'),
+      fs(316264, 'Zombie_36', 'LittleRobotSoundFactory', 1.19, '316/316264_5123851', 'CC-BY'),
+      fs(753854, 'Monster Snarl 2', 'EvanBoyerman', 1.23, '753/753854_6823432', 'CC-BY'),
+      fs(398254, 'Low and Short Monster Growl or Purr', 'djlprojects', 1.33, '398/398254_7062176', 'CC-BY', true),
+      fs(77637, 'growl6', 'lendrick', 1.31, '77/77637_237568', 'CC0'),
+      fs(390618, 'zombie moan 03', 'TRNGLE', 1.51, '390/390618_5966858', 'CC-BY'),
+      fs(445995, 'Zombie moan 3', 'Breviceps', 1.42, '445/445995_9159316', 'CC0'),
+      fs(169058, 'Slow Zombie Death', 'scorpion67890', 1.33, '169/169058_2389125', 'CC0'),
+      fs(172004, 'Creature-Beast-Retch', 'SkinnySoundGuy', 1.38, '172/172004_3204251', 'CC-BY'),
+    ]],
+    ['paper', 'Unwrapping a present', ['paper'], 'You liked these two. They will be tried with the unwrapping in the game.', [
+      fs(141131, 'sint2.wav', 'escortmarius', 2.77, '141/141131_2527354', 'CC0', true),
+      fs(141130, 'sint3.wav', 'escortmarius', 2.74, '141/141130_2527354', 'CC0', true),
+    ]],
+    ['shard', 'Casting the Ice Shard', ['shard'], 'New options: you liked none of the last ones.', [
+      fs(541479, 'Magic Ice Spell Impact & Punch', 'EminYILDIRIM', 0.87, '541/541479_10912485', 'CC-BY', true),
+      fs(873631, 'Frost magic zap, synth', 'packsmithy', 1.56, '873/873631_19332696', 'CC-BY'),
+      fs(550267, 'Magic Ice Impact Skill Spell', 'EminYILDIRIM', 1.73, '550/550267_10912485', 'CC-BY'),
+      fs(446144, 'Freeze Cast', 'JustInvoke', 1.85, '446/446144_758593', 'CC-BY'),
+    ]],
+    ['shardHit', 'An Ice Shard hitting', ['shardHit'], 'Your pick, now at the game\'s loudness.', [
+      fs(138484, 'Chill Hit', 'JustInvoke', 0.55, '138/138484_758593', 'CC0', true),
+    ]],
+    ['shatter', 'Shatter: frozen enemies bursting', ['shatter'], 'Your pick, now at the game\'s loudness.', [
+      fs(422633, 'Break something (ice/glass/...)', 'Aurelon', 1.14, '422/422633_8455865', 'CC0', true),
+    ]],
+    ['nova', 'Frost Nova', ['nova'], 'Your pick, now at the game\'s loudness.', [
+      fs(683180, 'Iceball', 'NearTheAtmoshphere', 0.81, '683/683180_2578040', 'CC0', true),
+    ]],
+    ['thud', 'An enemy being hit', ['thud'], 'Your pick. It will be tried with the hit in the game.', [
+      fs(167080, 'JM_IMPACT_01c - Snow on cement', 'Julien_Matthey', 0.85, '167/167080_1535323', 'CC0', true),
+    ]],
+    ['wolf', 'Wolves: snarl and bite', ['bite'], 'Your picks, now short snaps with the rumble and sharpest highs taken out, as if heard through the wind. The first row plays them as the game does.', [
+      fs(547368, 'Wolf & Dog Aggressive', 'EminYILDIRIM', 1.27, '547/547368_10912485', 'CC-BY', true),
+      fs(547369, 'Wolf & Dog Angry Bark', 'EminYILDIRIM', 1.33, '547/547369_10912485', 'CC-BY', true),
+      fs(550386, 'Dog Aggressive', 'EminYILDIRIM', 1.8, '550/550386_10912485', 'CC-BY'),
+      fs(321982, 'snarl.wav', 'Lerdavian', 2.47, '321/321982_3456679', 'CC-BY'),
+      fs(260776, 'ANGRY DOG BARK SNARL Flat', 'deleted_user_3424813', 2.42, '260/260776_3424813', 'CC-BY'),
+    ]],
+    ['howl', 'Wolves: howl when they see you', ['howl'], 'Your pick, now only the howl itself, without the background it was recorded in, and softened. The first row plays it as the game does.', [
+      fs(753896, 'Adult and young wolves howling far away', 'Sacha.Julien', 4.26, '753/753896_14889307', 'CC0', true),
+    ]],
+    ['fall', 'An enemy falling dead', ['dieGhoul', 'dieWolf'], 'New options: you liked none of the last ones.', [
+      fs(614064, 'Bodyfall', 'magnuswaker', 1.33, '614/614064_11537497'),
+      fs(187136, 'BodyFall.wav', '000600', 0.96, '187/187136_2524193'),
+      fs(669674, 'towel dropped, bodyfall, fainting', 'vestibule-door', 1.45, '669/669674_14100561', 'CC0', true),
+      fs(807512, 'Bodyfall on snow (smartphone)', 'designerschoice', 1.33, '807/807512_6951162', 'CC-BY'),
+      fs(814708, 'Bodyfall on grass (smartphone)', 'designerschoice', 1.45, '814/814708_6951162', 'CC-BY'),
+      fs(372225, 'Bodyfall 2 (Mixed)', 'EvanBoyerman', 0.91, '372/372225_6823432', 'CC-BY', true),
+      fs(160742, 'body-fall-5.wav', 'CosmicEmbers', 0.97, '160/160742_2895542', 'CC-BY'),
+    ]],
+    ['coins', 'Picking up chocolate coins', ['coins'], 'Not decided yet.', [
+      fs(17502, 'Coin dropping.wav', 'Jace', 2.25, '17/17502_60285'),
+      fs(163451, 'Money Pickup', 'LeMudCrab', 0.22, '163/163451_2263027', 'CC0', true),
+      fs(347174, 'Coin Pickup Sound V 0.2', 'Davidsraba', 0.51, '347/347174_6324381'),
+    ]],
+  ];
+
+  const ctx = new AudioContext();
+  const out = ctx.createGain();
+  out.connect(ctx.destination);
+  const vol = document.getElementById('vol');
+  const setVol = () => (out.gain.value = +vol.value);
+  vol.oninput = setVol;
+  setVol();
+
+  /** How loud a sound seems: the loudest tenth of a second, weighted like the ear (roughly). */
+  const loudness = async (buf) => {
+    const oc = new OfflineAudioContext(1, buf.length, buf.sampleRate);
+    const s = oc.createBufferSource();
+    s.buffer = buf;
+    const low = oc.createBiquadFilter();
+    low.type = 'highpass';
+    low.frequency.value = 80;
+    const high = oc.createBiquadFilter();
+    high.type = 'highshelf';
+    high.frequency.value = 1500;
+    high.gain.value = 4;
+    s.connect(low).connect(high).connect(oc.destination);
+    s.start();
+    const x = (await oc.startRendering()).getChannelData(0);
+    const win = Math.min(x.length, Math.round(buf.sampleRate * 0.1));
+    const step = Math.round(buf.sampleRate * 0.02);
+    let best = 0;
+    for (let i = 0; i + win <= x.length; i += step) {
+      let sum = 0;
+      for (let j = i; j < i + win; j++) sum += x[j] * x[j];
+      best = Math.max(best, sum / win);
+    }
+    return Math.sqrt(best);
+  };
+
+  /** A made-up sound from its recipe, at its own volume. */
+  const fromRecipe = (recipe) => {
+    const samples = render(recipe, 32000);
+    const b = ctx.createBuffer(1, samples.length, 32000);
+    b.copyToChannel(samples.map((v) => v * recipe.gain), 0);
+    return b;
+  };
+
+  /** The game's sound as it plays now: its recipe at its own volume. */
+  const made = new Map();
+  const madeSound = async (name) => {
+    if (!made.has(name)) {
+      const samples = render(RECIPES[name], 32000);
+      const b = ctx.createBuffer(1, samples.length, 32000);
+      b.copyToChannel(samples.map((v) => v * RECIPES[name].gain), 0);
+      made.set(name, { buf: b, loud: await loudness(b) });
+    }
+    return made.get(name);
+  };
+  const recorded = new Map();
+  const recording = async (c) => {
+    if (!recorded.has(c.mp3)) {
+      const buf = await ctx.decodeAudioData(await (await fetch(c.mp3)).arrayBuffer());
+      recorded.set(c.mp3, { buf, loud: await loudness(buf) });
+    }
+    return recorded.get(c.mp3);
+  };
+
+  /** A recording as the game plays it: only its chosen part. */
+  const gameTake = async (take) => shape(ctx, await ctx.decodeAudioData(await (await fetch(`/sounds/${take.file}`)).arrayBuffer()), take);
+
+  let playing;
+  const play = (buf, gain) => {
+    void ctx.resume();
+    try { playing?.stop(); } catch {}
+    const s = ctx.createBufferSource();
+    s.buffer = buf;
+    const g = ctx.createGain();
+    g.gain.value = gain;
+    s.connect(g).connect(out);
+    s.start();
+    playing = s;
+  };
+
+  const picks = {};
+  const show = () => {
+    const parts = Object.entries(picks).filter(([, s]) => s.size).map(([k, s]) => `${k}: ${[...s].join(', ')}`);
+    document.getElementById('picks').textContent = parts.length ? parts.join('; ') : 'none yet';
+  };
+  const list = document.getElementById('list');
+  for (const [key, label, now, note, candidates, before = []] of GROUPS) {
+    if (key === '--') {
+      const h = document.createElement('h2');
+      h.textContent = label;
+      h.style.cssText = 'font-size: 20px; color: #e6e9f2; margin: 26px 0 6px';
+      list.append(h);
+      continue;
+    }
+    const sec = document.createElement('section');
+    sec.innerHTML = `<h2>${label}</h2><p class="note">${note}</p>`;
+    for (const name of now) {
+      const row = document.createElement('div');
+      row.className = 'row now';
+      row.innerHTML = `<button class="play" title="Play">▶</button><span class="name">Now: ${SOUND_FILES[name] ? 'recorded' : 'made up'} <small>(${name})</small></span>`;
+      row.querySelector('button').onclick = async () => {
+        if (!SOUND_FILES[name]) return play((await madeSound(name)).buf, 1);
+        const take = SOUND_FILES[name][Math.floor(Math.random() * SOUND_FILES[name].length)];
+        play(await gameTake(take), 10 ** (take.db / 20));
+      };
+      sec.append(row);
+    }
+    for (const [what, recipe] of before) {
+      const row = document.createElement('div');
+      row.className = 'row';
+      row.innerHTML = `<button class="play" title="Play">▶</button><span class="name">${what} <small>(made up)</small></span>`;
+      row.querySelector('button').onclick = () => play(fromRecipe(recipe), 1);
+      sec.append(row);
+    }
+    candidates.forEach((c, i) => {
+      const n = i + 1;
+      const row = document.createElement('div');
+      row.className = 'row' + (c.picked ? ' picked' : '');
+      row.innerHTML = `<button class="play" title="Play">▶</button>
+        <span class="name">${n}. ${c.title} <small>${c.dur}s, by ${c.by} · <a href="https://freesound.org/s/${c.id}/" target="_blank">page</a></small></span>
+        <span class="tag ${c.lic === 'CC0' ? 'cc0' : 'ccby'}">${c.lic}</span>
+        <span class="lvl" title="How much it is turned down (or up) to match the game">…</span>
+        <label class="pick"><input type="checkbox">Keep</label>`;
+      const lvl = row.querySelector('.lvl');
+      const level = async () => {
+        const [m, r] = await Promise.all([madeSound(now[0]), recording(c)]);
+        const gain = m.loud / r.loud;
+        const db = Math.round(20 * Math.log10(gain));
+        lvl.textContent = `${db > 0 ? '+' : ''}${db} dB`;
+        return { r, gain };
+      };
+      row.querySelector('button').onclick = async () => { const { r, gain } = await level(); play(r.buf, gain); };
+      level().catch(() => (lvl.textContent = 'no sound'));
+      row.querySelector('input').onchange = (e) => {
+        (picks[key] ??= new Set())[e.target.checked ? 'add' : 'delete'](n);
+        show();
+      };
+      sec.append(row);
+    });
+    list.append(sec);
+  }
+</script>

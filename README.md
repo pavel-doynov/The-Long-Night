@@ -58,6 +58,7 @@ Quaternius packs (Modular Character Outfits - Fantasy, Universal Base Characters
 Bestiary - Dungeon Monsters, Medieval Village MegaKit, Stylized Nature MegaKit, Fantasy Props MegaKit, Animal Pack
 Vol. 2) and KayKit's Holiday Bits into `art-src/` (not in git), run
 `node tools/sprites/serve.mjs`, open http://localhost:5180 and press a button
-(or call `build('wolf')`, `build('village')`, `build('crypt')` and so on in the console).
+(or call `build('wolf')`, `build('village')`, `build('crypt')` and so on in the console). The witch's
+gear is rendered one item at a time on top of her: `build('witch@helm_woolCap')` and so on, listed in `tools/sprites/gear.js`.
 
 Nothing under `sim/`, `systems/` or `world/` imports Phaser, so it can be tested and (later) run on a co-op host.

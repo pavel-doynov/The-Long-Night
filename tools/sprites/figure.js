@@ -27,6 +27,23 @@ export class Figure {
     return new Figure(g);
   }
 
+  /** Load another rigged model onto the same skeleton: it's posed along with the rest. */
+  async adopt(file) {
+    const g = cloneSkinned((await load(file)).scene);
+    this.root.add(g);
+    g.traverse((o) => {
+      if (o.isMesh) {
+        o.castShadow = o.receiveShadow = true;
+        o.frustumCulled = false;
+      }
+      if (o.isBone) {
+        (this.bones[o.name] ??= []).push(o);
+        this.rest[o.name] ??= { q: o.quaternion.clone(), p: o.position.clone() };
+      }
+    });
+    return g;
+  }
+
   reset() {
     for (const [name, list] of Object.entries(this.bones)) for (const b of list) {
       b.quaternion.copy(this.rest[name].q);

@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { spriteSheet, type SpriteSheet } from './spriteArt';
+import { forgetGear, gearSheet, spriteSheet, type SpriteSheet } from './spriteArt';
 import { drawWitch, WITCH_FOOT_X, WITCH_FOOT_Y, WITCH_H, WITCH_W, type WitchPose } from './witchArt';
 
 /** World tiles covered by one full walk cycle (two steps). */
@@ -20,6 +20,19 @@ const REDRAW_MOVING = 1 / 75;
 const REDRAW_IDLE = 1 / 40;
 
 let nextId = 0;
+
+/** What she wears that shows on her, and what she has when a slot is empty. */
+export const WORN = ['weapon', 'helm', 'chest', 'gloves', 'boots'] as const;
+export type WornSlot = (typeof WORN)[number];
+const EMPTY: Record<WornSlot, string | null> = { weapon: 'weapon_crystal', helm: 'helm_witch', chest: 'chest_witch', gloves: null, boots: null };
+/** How far above her body each layer is drawn. Weapons and gloves behind her go under the coat. */
+const STACK = { boots: 1, back: 2, chest: 3, helm: 4, front: 5 } as const;
+
+interface Layer {
+  gear: string;
+  sheet: SpriteSheet;
+  sprite: Phaser.GameObjects.Image;
+}
 
 /** Ease an angle toward a target the short way round. */
 function turnToward(angle: number, target: number, k: number): number {
@@ -58,13 +71,21 @@ export class WitchView {
   private castWindup = 0.1;
   private castLength = 0.4;
   private hurt = 0;
+  private readonly layers = new Map<WornSlot, Layer>();
+  /** What each slot should show, which may still be loading. */
+  private readonly wanted = new Map<WornSlot, string | null>();
+  private frameName = '';
   private fallen = 0;
   private dead = false;
 
   /** Called on each footfall with the foot side (-1 left, 1 right). */
   onStep?: (side: -1 | 1) => void;
 
-  constructor(scene: Phaser.Scene, x: number, y: number) {
+  constructor(
+    private readonly scene: Phaser.Scene,
+    x: number,
+    y: number,
+  ) {
     const key = `witch_${nextId++}`;
     const tex = scene.textures.createCanvas(key, WITCH_W * RES, WITCH_H * RES);
     if (!tex) throw new Error('Could not create the witch texture');
@@ -86,6 +107,50 @@ export class WitchView {
         .setScale(1 / RES);
     }
     this.glow = scene.add.image(x, y, 'light').setTint(0x3f9dff).setBlendMode(Phaser.BlendModes.ADD).setScale(0.2);
+    this.wear({});
+  }
+
+  /**
+   * Show what she has on: for each slot, the item's base name (e.g. "woolCap"), or nothing.
+   * Pieces load the first time they're worn; until then she keeps what she had.
+   */
+  wear(equipped: Partial<Record<WornSlot, string>>): void {
+    if (!this.sheet) return;
+    for (const slot of WORN) {
+      const gear = equipped[slot] ? `${slot}_${equipped[slot]}` : EMPTY[slot];
+      if (this.wanted.has(slot) && this.wanted.get(slot) === gear) continue;
+      this.wanted.set(slot, gear);
+      if (!gear) {
+        this.layers.get(slot)?.sprite.destroy();
+        this.layers.delete(slot);
+        continue;
+      }
+      void gearSheet(this.scene, gear).then((sheet) => {
+        // Gone, or changed again while it loaded
+        if (!this.sprite.active || this.wanted.get(slot) !== gear) return;
+        const fallback = EMPTY[slot];
+        if (!sheet) {
+          if (fallback && fallback !== gear) this.wear({ ...this.wornNow(), [slot]: undefined });
+          return;
+        }
+        this.layers.get(slot)?.sprite.destroy();
+        const sprite = this.scene.add
+          .image(this.sprite.x, this.sprite.y, sheet.texture, this.frameName || sheet.frame('idle', 0, 0))
+          .setOrigin(this.sprite.originX, this.sprite.originY)
+          .setScale(this.sprite.scaleX);
+        this.layers.set(slot, { gear, sheet, sprite });
+        // Keep what she's about to wear and what's still on her while the rest loads
+        const keep = new Set([...this.wanted.values(), ...[...this.layers.values()].map((l) => l.gear)]);
+        forgetGear(this.scene, new Set([...keep].filter((g): g is string => !!g)));
+      });
+    }
+  }
+
+  /** What's worn now, by base name, for asking again. */
+  private wornNow(): Partial<Record<WornSlot, string>> {
+    const out: Partial<Record<WornSlot, string>> = {};
+    for (const [slot, gear] of this.wanted) if (gear && gear !== EMPTY[slot]) out[slot] = gear.slice(slot.length + 1);
+    return out;
   }
 
   /** Play a casting motion. The effect leaves the staff after `windup` seconds. */
@@ -107,7 +172,9 @@ export class WitchView {
 
   /** Blink while she can't be hurt. */
   setGuarded(guarded: boolean): void {
-    this.sprite.setAlpha(guarded ? 0.6 + 0.3 * Math.sin(this.pose.time * 18) : 1);
+    const alpha = guarded ? 0.6 + 0.3 * Math.sin(this.pose.time * 18) : 1;
+    this.sprite.setAlpha(alpha);
+    for (const { sprite } of this.layers.values()) sprite.setAlpha(alpha);
   }
 
   /**
@@ -161,12 +228,22 @@ export class WitchView {
     this.hurt = Math.max(0, this.hurt - dt);
     if (this.hurt > 0) this.sprite.setTint(0xff7a7a);
     else this.sprite.clearTint();
+    for (const [slot, { sheet, sprite }] of this.layers) {
+      const place = slot === 'weapon' || slot === 'gloves' ? (sheet.behind(this.frameName) ? 'back' : 'front') : slot;
+      if (sprite.frame.name !== this.frameName) sprite.setFrame(this.frameName, false, false);
+      sprite.setPosition(this.sprite.x, y).setRotation(this.sprite.rotation).setDepth(depth + STACK[place] * 1e-4);
+      if (this.hurt > 0) sprite.setTint(0xff7a7a);
+      else sprite.clearTint();
+    }
+    const staff = this.layers.get('weapon')?.sheet;
+    const glows = !this.sheet || !!staff?.meta.glow;
+    if (staff?.meta.glow) this.glow.setTint(staff.meta.glow);
     this.shadow.setPosition(x, y).setDepth(depth - 0.003);
     this.glow
       .setPosition(x + crystal.x, y + crystal.y)
       .setDepth(depth + 0.003)
       .setScale(0.2 + (p.thrust + p.raise) * 0.25)
-      .setAlpha(this.dead ? 0 : 0.75 + Math.sin(p.time * 3.1) * 0.15);
+      .setAlpha(this.dead || !glows ? 0 : 0.75 + Math.sin(p.time * 3.1) * 0.15);
   }
 
   /** Pick the sprite that fits what she's doing. */
@@ -183,7 +260,9 @@ export class WitchView {
     else if (p.walk > 0.15) frame = sheet.at('ease', p.bodyYaw, stride);
     else frame = sheet.at('idle', p.bodyYaw, (p.time / BREATH) % 1);
     if (this.sprite.frame.name !== frame) this.sprite.setFrame(frame, false, false);
-    const [x, y] = sheet.tip(frame);
+    this.frameName = frame;
+    // The glow sits on the tip of whatever she carries.
+    const [x, y] = (this.layers.get('weapon')?.sheet ?? sheet).tip(frame);
     this.crystal = { x, y };
   }
 

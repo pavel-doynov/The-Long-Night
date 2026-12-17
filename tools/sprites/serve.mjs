@@ -30,7 +30,7 @@ createServer((req, res) => {
   const path = decodeURIComponent(url.pathname);
   if (req.method === 'POST' && path === '/save') {
     const name = url.searchParams.get('name') ?? '';
-    if (!/^[\w-]+\.(png|webp|json)$/.test(name)) return void res.writeHead(400).end();
+    if (!/^[\w@-]+\.(png|webp|json)$/.test(name)) return void res.writeHead(400).end('bad name');
     const parts = [];
     req.on('data', (d) => parts.push(d));
     req.on('end', () => {

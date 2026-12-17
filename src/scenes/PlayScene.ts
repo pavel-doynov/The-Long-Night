@@ -1,6 +1,6 @@
 import Phaser from 'phaser';
 import { soundOf } from '../audio/events';
-import { sounds, type SoundName } from '../audio/Sounds';
+import { sounds, type SoundName, type Space } from '../audio/Sounds';
 import { COMBAT_DEFS } from '../data';
 import { PlayerInput } from '../input/PlayerInput';
 import { CombatFx } from '../render/CombatFx';
@@ -15,12 +15,14 @@ import { LanternView } from '../render/LanternView';
 import { LightLayer, type Light } from '../render/LightLayer';
 import { LIGHT_HEIGHT, setAnchor } from '../render/textures';
 import { toggleSpriteArt } from '../render/spriteArt';
-import { WitchView } from '../render/WitchView';
+import { WitchView, WORN } from '../render/WitchView';
 import type { SaveStore } from '../save';
 import type { Level, Session } from '../sim/session';
 import { SIM_DT, type Actor, type Drop, type LevelTarget, type SimEvent, type World } from '../sim/world';
 import type { HudData, HudScene } from './HudScene';
 
+/** Sounds that stand in for another one at the same spot and moment: it isn't played as well. */
+const COVERS: Partial<Record<SoundName, SoundName>> = { shardHit: 'thud' };
 /** Don't try to catch up more than this after a stall (tab in background etc.). */
 const MAX_FRAME_TIME = 0.25;
 /** The camera centre stays this many tiles inside the map edge. */
@@ -83,10 +85,15 @@ export abstract class PlayScene<L extends Level = Level> extends Phaser.Scene {
   private viewShift = 0;
   private debugText?: Phaser.GameObjects.Text;
   private debugAt = 0;
+  private wornVersion = -1;
 
   protected abstract readonly look: Look;
   /** What you hear when nothing happens. */
   protected abstract readonly ambience: SoundName;
+  /** What the place does to sounds in it: its echo. */
+  protected abstract readonly space: Space;
+  /** Sounds from this frame's events, played together once all of them are known. */
+  private heardNow: { name: SoundName; x: number; y: number; rate: number }[] = [];
   /** What her steps sound like. Several, so the same one is never heard twice in a row. */
   protected abstract readonly steps: readonly SoundName[];
   private lastStep = 0;
@@ -105,6 +112,7 @@ export abstract class PlayScene<L extends Level = Level> extends Phaser.Scene {
     this.store = this.registry.get('save') as SaveStore;
     this.store.write();
     sounds.ambience(this.ambience);
+    sounds.space(this.space);
     this.level = this.session.current as L;
     this.world = this.level.world;
     this.player = this.session.player;
@@ -199,6 +207,7 @@ export abstract class PlayScene<L extends Level = Level> extends Phaser.Scene {
         }
         this.onSimEvent(e);
       }
+      this.playHeard();
     }
     this.store.tick(dt);
     const alpha = Math.min(1, this.accumulator / SIM_DT);
@@ -212,6 +221,12 @@ export abstract class PlayScene<L extends Level = Level> extends Phaser.Scene {
     const s = worldToScreen(x, y);
     const depth = this.sorter.depthFor(x, y);
     this.witch.setGuarded(a.guard > 0);
+    // What she wears shows on her
+    const inv = a.inventory;
+    if (inv && inv.version !== this.wornVersion) {
+      this.wornVersion = inv.version;
+      this.witch.wear(Object.fromEntries(WORN.map((slot) => [slot, inv.equipment[slot]?.base])));
+    }
     this.witch.update(dt, s.x, s.y, depth, a.vel / a.speed, a.dirX, a.dirY, travelled);
     this.playerLight.x = x;
     this.playerLight.y = y;
@@ -429,10 +444,24 @@ export abstract class PlayScene<L extends Level = Level> extends Phaser.Scene {
 
   /** Play a sound from a place in the world: quieter further off, and from the right side. */
   private hear(name: SoundName, at: { x: number; y: number }, rate = 1): void {
+    this.heardNow.push({ name, x: at.x, y: at.y, rate });
+  }
+
+  /** Play what this frame's events sounded like, where they happened. */
+  private playHeard(): void {
     const a = this.player;
-    const side = (at.x - a.x - (at.y - a.y)) / 14;
-    const d = Math.hypot(at.x - a.x, at.y - a.y);
-    sounds.play(name, { pan: Phaser.Math.Clamp(side, -0.8, 0.8), gain: 1 / (1 + (d / 9) ** 2), rate });
+    const heard = this.heardNow;
+    this.heardNow = [];
+    for (const h of heard) {
+      // A sound that already says it: an ice shard's hit is the thud of the enemy it hit.
+      const covered = Object.entries(COVERS).some(
+        ([by, name]) => name === h.name && heard.some((o) => o.name === by && Math.hypot(o.x - h.x, o.y - h.y) < 1.5),
+      );
+      if (covered) continue;
+      const side = (h.x - a.x - (h.y - a.y)) / 14;
+      const d = Math.hypot(h.x - a.x, h.y - a.y);
+      sounds.play(h.name, { pan: Phaser.Math.Clamp(side, -0.8, 0.8), gain: 1 / (1 + (d / 9) ** 2), rate: h.rate, distance: d });
+    }
   }
 
   // -- Enemies ----------------------------------------------------------------------------------
@@ -516,6 +545,7 @@ export abstract class PlayScene<L extends Level = Level> extends Phaser.Scene {
     this.witch = new WitchView(this, c.x, c.y);
     this.witch.onStep = (side) => this.footstep(side);
     this.witch.setDead(this.player.dead);
+    this.wornVersion = -1;
     this.playerLight = this.lighting.add({ x: this.player.x, y: this.player.y, z: 40, ...this.look.light }, true);
 
     for (let i = 0; i < 90; i++) {

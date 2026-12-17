@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { Figure, library } from './figure.js';
+import { fitGear, GEAR_LAYERS } from './gear.js';
 import { MONSTER_SHEETS } from './monsters.js';
 import { image, recolour } from './stage.js';
 
@@ -149,7 +150,7 @@ export function witchHat() {
   return hat;
 }
 
-function staff() {
+export function staff() {
   const g = new THREE.Group();
   const wood = new THREE.MeshStandardMaterial({ color: 0x6b4c36, roughness: 0.9 });
   const ice = new THREE.MeshStandardMaterial({ color: 0x9fe6ff, emissive: 0x58c8ff, emissiveIntensity: 1.1, roughness: 0.2, flatShading: true });
@@ -213,13 +214,10 @@ export async function witch() {
     else if (/Eye/.test(n)) o.material.color.set(0x9fd8ff);
   });
 
-  const hat = witchHat();
-  const head = f.at('Head');
-  hat.position.set(0, head.y + 0.205, head.z - 0.05);
-  hat.rotation.x = -0.46;
-  fasten(f, hat, 'Head');
-  hat.traverse((o) => (o.castShadow = false));
-  const hatRest = hat.quaternion.clone();
+  // What she can wear goes on before her head is scaled up, so hats grow with it.
+  const own = [];
+  f.root.traverse((o) => o.isMesh && own.push(o));
+  const gear = await fitGear(f, own);
   const hatTip = new THREE.Quaternion();
 
   f.scaleBone('Head', 1.2);
@@ -232,11 +230,54 @@ export async function witch() {
   const neck = f.at('neck_01');
   collar.position.set(0, neck.y - 0.055, neck.z - 0.015);
   fasten(f, collar, 'spine_03');
-  const rod = staff();
-  f.root.add(cape.mesh, coat.mesh, rod);
-  const tip = new THREE.Object3D();
-  tip.position.y = 0.99;
-  rod.add(tip);
+  coat.mesh.name = 'coat';
+  cape.mesh.name = 'cape';
+  collar.name = 'collar';
+  f.root.add(cape.mesh, coat.mesh);
+  // Her cape, coat and collar are a layer of their own, worn when nothing else is: a new coat
+  // must cover them, not have them poke out from under it.
+  const overcoat = [cape.mesh, coat.mesh, collar];
+  gear.pieces.chest_witch = { key: 'chest_witch', slot: 'chest', objects: overcoat };
+  let wearsOvercoat = false;
+
+  // Her body is everything showing now: the gear is all put away.
+  const body = [];
+  // (Only what can be seen: the parts inside a put-away hat count as put away too.)
+  f.root.traverseVisible((o) => o.isMesh && !overcoat.includes(o) && body.push(o));
+  const holdout = new THREE.MeshBasicMaterial({ colorWrite: false });
+  let showing = null;
+  /**
+   * Photograph her body (`null`), or one piece of gear on its own. Then her body still hides what
+   * it's in front of, without showing itself.
+   */
+  const show = (key) => {
+    showing = key;
+    const piece = key && gear.pieces[key];
+    for (const m of body) {
+      m.userData.own ??= m.material;
+      m.material = piece ? holdout : m.userData.own;
+      m.userData.hidden = !!piece?.replaces?.test(m.name);
+    }
+    for (const p of Object.values(gear.pieces)) for (const o of p.objects) o.visible = p === piece;
+    // Behind a hat or a staff, her overcoat still hides what it's in front of.
+    wearsOvercoat = !!piece && (piece.key === 'chest_witch' || piece.slot !== 'chest');
+    for (const o of overcoat) {
+      o.userData.own ??= o.material;
+      o.material = piece && piece.key !== 'chest_witch' ? holdout : o.userData.own;
+    }
+  };
+  show(null);
+  /** Whether the piece shown is further from the eye than her middle: it's drawn under her coat then. */
+  const behind = (cam) => {
+    const piece = showing && gear.pieces[showing];
+    if (!piece) return false;
+    const box = new THREE.Box3();
+    for (const o of piece.objects) box.expandByObject(o);
+    const mid = f.bones.spine_02[0].getWorldPosition(new THREE.Vector3());
+    const at = box.getCenter(new THREE.Vector3());
+    const toEye = cam.getWorldDirection(new THREE.Vector3()).negate();
+    return at.sub(mid).dot(toEye) < -0.03;
+  };
 
   /** Lift the staff arm: `raise` overhead, `thrust` toward the target. */
   const arms = (raise, thrust, walk, phase = 0) => {
@@ -265,22 +306,15 @@ export async function witch() {
     }
     const hips = f.at('pelvis');
     const nk = f.at('neck_01');
-    cape.mesh.visible = coat.mesh.visible = down < 0.35;
+    cape.mesh.visible = coat.mesh.visible = wearsOvercoat && down < 0.35;
+    collar.visible = wearsOvercoat;
+    for (const m of body) if (m.userData.hidden) m.visible = false;
     // Two beats a cycle: cloth and hat follow the body a little late.
     const step = Math.sin((phase - 0.08) * Math.PI * 4);
     hatTip.setFromAxisAngle(new THREE.Vector3(1, 0, 0), step * 0.07 * walk);
-    hat.quaternion.copy(hatRest).multiply(hatTip);
+    gear.dress({ walk, phase, raise, thrust, down, step, legs, hips, sway: hatTip });
     cape.shape({ at: new THREE.Vector3(nk.x, nk.y - 0.03, nk.z), blow: 0.08 + walk * (0.5 + step * 0.1) + raise * 0.1, wave: walk ? phase * 2 : phase, ripple: 0.022 + walk * 0.016, clear: legs });
     coat.shape({ at: new THREE.Vector3(hips.x, hips.y + 0.1, hips.z), blow: walk * (0.2 + step * 0.07), wave: walk ? phase * 2 + 0.4 : phase, ripple: 0.012, clear: legs });
-    const hand = f.at('hand_r');
-    const fist = f.at('middle_01_r');
-    rod.position.lerpVectors(hand, fist, 0.8);
-    rod.rotation.set(walk * 0.3 + thrust * 0.95 - raise * 0.12 - Math.cos((phase - 0.1) * Math.PI * 2) * 0.13 * walk, 0, Math.sin(phase * Math.PI * 2) * 0.05 * walk);
-    if (down > 0) {
-      // It slips from her hand and drops beside her.
-      rod.position.lerp(new THREE.Vector3(-0.55, 0.04, 0.1), ease(Math.min(1, down * 1.4)));
-      rod.rotation.x = lerp(0, 1.5, ease(Math.min(1, down * 1.4)));
-    }
   };
 
   const pose = (anim, t, amount = 0) => {
@@ -313,7 +347,21 @@ export async function witch() {
       dress({ down: t });
     }
   };
-  return { root: f.root, frame: { w: 190, h: 170, footX: 95, footY: 120 }, pose, tip };
+  return {
+    root: f.root,
+    frame: { w: 190, h: 170, footX: 95, footY: 120 },
+    pose,
+    show,
+    behind,
+    layers: GEAR_LAYERS,
+    /** Where the shown weapon's tip is, if it has one, and the colour it glows. */
+    get tip() {
+      return (showing && gear.pieces[showing]?.tip) || null;
+    },
+    get glow() {
+      return (showing && gear.pieces[showing]?.glow) ?? null;
+    },
+  };
 }
 
 /** Cracks with fire in them, over whatever the material already looks like. `scale` is 1 for someone human-sized. */

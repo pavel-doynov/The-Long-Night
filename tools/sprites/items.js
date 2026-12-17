@@ -19,11 +19,11 @@ function mesh(geo, mat, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) {
   return m;
 }
 const metal = (color, shine = 0.35) => new THREE.MeshStandardMaterial({ color, roughness: shine, metalness: 0.45, emissive: color, emissiveIntensity: 0.12 });
-const GOLD = () => metal(0xe2ab3c);
-const ICE = () => new THREE.MeshStandardMaterial({ color: 0x9fe2ff, emissive: 0x2f8fd0, emissiveIntensity: 0.55, roughness: 0.12, flatShading: true });
+export const GOLD = () => metal(0xe2ab3c);
+export const ICE = () => new THREE.MeshStandardMaterial({ color: 0x9fe2ff, emissive: 0x2f8fd0, emissiveIntensity: 0.55, roughness: 0.12, flatShading: true });
 
 /** A branch: a tube that gets thinner along its way. */
-function branch(points, r0, r1, mat, bumps = 0) {
+export function branch(points, r0, r1, mat, bumps = 0) {
   const curve = new THREE.CatmullRomCurve3(points.map((p) => V(...p)));
   const [n, m] = [40, 10];
   const g = new THREE.TubeGeometry(curve, n, 1, m);
@@ -42,7 +42,7 @@ function branch(points, r0, r1, mat, bumps = 0) {
 }
 
 /** A texture painted on a small canvas. */
-function painted(w, h, draw, repeat = [1, 1]) {
+export function painted(w, h, draw, repeat = [1, 1]) {
   const c = document.createElement('canvas');
   c.width = w;
   c.height = h;
@@ -63,7 +63,7 @@ function stroke(x, color, width, ...pts) {
 }
 
 /** Lumpy fur or wool round a cuff. */
-function fluff(r, thick, color, flat = 1) {
+export function fluff(r, thick, color, flat = 1) {
   const g = new THREE.Group();
   const mat = rough(color, { grain: 0.18, size: 14 });
   const n = Math.round((r / thick) * 7);
@@ -74,7 +74,7 @@ function fluff(r, thick, color, flat = 1) {
   return g;
 }
 
-function holly(size = 1) {
+export function holly(size = 1) {
   const leaf = new THREE.Shape();
   leaf.moveTo(0, 0);
   for (const [x, y, cx, cy] of [[0.09, 0.07, 0.03, 0.06], [0.1, 0.17, 0.06, 0.11], [0.07, 0.26, 0.06, 0.2], [0, 0.36, 0.03, 0.29], [-0.07, 0.26, -0.03, 0.29], [-0.1, 0.17, -0.06, 0.2], [-0.09, 0.07, -0.06, 0.11], [0, 0, -0.03, 0.06]]) leaf.quadraticCurveTo(cx, cy, x, y);
@@ -116,7 +116,7 @@ function freeze(skinned, place) {
 
 // -- Weapons: upright, about 2 tall ---------------------------------------------------------------
 
-function gnarledBranch() {
+export function gnarledBranch() {
   const bark = rough(0x7a563a, { grain: 0.6, size: 9 });
   const twine = rough(0xb08a5c, { grain: 0.4, size: 20 });
   return group(
@@ -129,7 +129,7 @@ function gnarledBranch() {
   );
 }
 
-function candyCaneStaff() {
+export function candyCaneStaff() {
   const stripes = painted(64, 64, (x) => {
     x.fillStyle = '#f7f1ea';
     x.fillRect(0, 0, 64, 64);
@@ -154,7 +154,7 @@ function candyCaneStaff() {
   return g;
 }
 
-function icicleRod() {
+export function icicleRod() {
   const ice = ICE();
   const g = group(
     mesh(new THREE.ConeGeometry(0.085, 1.35, 7), ice, 0, -0.35, 0, Math.PI),
@@ -185,7 +185,7 @@ function star(r, depth, mat) {
   return mesh(new THREE.ExtrudeGeometry(s, { depth, bevelEnabled: true, bevelSize: r * 0.1, bevelThickness: depth * 0.9, bevelSegments: 2 }), mat, 0, 0, -depth / 2);
 }
 
-function yuleScepter() {
+export function yuleScepter() {
   const gold = GOLD();
   const g = group(mesh(new THREE.CylinderGeometry(0.05, 0.042, 1.6, 14), gold, 0, -0.2, 0), mesh(new THREE.SphereGeometry(0.075, 14, 10), gold, 0, -1.0, 0));
   for (const y of [-0.82, -0.3, 0.18, 0.52]) g.add(mesh(new THREE.TorusGeometry(0.062, 0.024, 8, 20), gold, 0, y, 0, Math.PI / 2));
@@ -200,7 +200,7 @@ function yuleScepter() {
 // -- Helms ----------------------------------------------------------------------------------------
 
 /** Knitting: rows of little Vs, with bands of other wool. */
-const knit = (base, bands) => painted(64, 256, (x, w, h) => {
+export const knit = (base, bands) => painted(64, 256, (x, w, h) => {
   x.fillStyle = base;
   x.fillRect(0, 0, w, h);
   for (const [y, t, c] of bands) {
@@ -226,7 +226,7 @@ function ribbed(r, tube, mat, flat = 1) {
   return m;
 }
 
-function woolCap() {
+export function woolCap() {
   const wool = new THREE.MeshStandardMaterial({ map: knit('#b3303f', [[0.42, 0.06, '#f4ece0'], [0.54, 0.04, '#f4ece0']]), roughness: 1 });
   const dome = mesh(new THREE.SphereGeometry(0.5, 40, 28, 0, TAU, 0, Math.PI / 2), wool);
   dome.scale.y = 1.18;

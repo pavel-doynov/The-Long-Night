@@ -18,6 +18,7 @@ const FOREST_MARGIN = 8;
 /** The village: moonlight, snow, houses and forest. */
 export class OverworldScene extends PlayScene<Extract<Level, { kind: 'village' }>> {
   protected readonly ambience = 'wind' as const;
+  protected readonly space = 'outdoors' as const;
   protected readonly steps = ['stepSnow1', 'stepSnow2', 'stepSnow3'] as const;
   protected readonly look: Look = {
     ambient: 0x6573a0,

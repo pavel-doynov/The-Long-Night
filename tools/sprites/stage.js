@@ -137,6 +137,8 @@ export function rough(color, { grain = 0.25, size = 5, snow = false, ...extra } 
 }
 
 export async function save(name, blob, preview = false) {
-  await fetch(`/save?name=${name}${preview ? '&preview=1' : ''}`, { method: 'POST', body: blob });
+  const r = await fetch(`/save?name=${encodeURIComponent(name)}${preview ? '&preview=1' : ''}`, { method: 'POST', body: blob });
+  // Never lose work quietly
+  if (!r.ok) throw new Error(`Could not save ${name}: ${r.status}`);
 }
 export const toBlob = (canvas, type = 'image/png', q) => new Promise((r) => canvas.toBlob(r, type, q));

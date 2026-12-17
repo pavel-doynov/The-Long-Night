@@ -14,6 +14,7 @@ const BACKGROUND = 0x05060c;
 /** The catacombs under the church. Almost no light but your own. */
 export class CryptScene extends PlayScene<Extract<Level, { kind: 'crypt' }>> {
   protected readonly ambience = 'drone' as const;
+  protected readonly space = 'crypt' as const;
   protected readonly steps = ['stepStone1', 'stepStone2', 'stepStone3'] as const;
   protected readonly look: Look = {
     ambient: 0x10131f,

@@ -72,10 +72,17 @@ function bounds(c) {
 
 const PAGE = 4096;
 
-/** Photograph every frame of a character and pack them onto pages. */
-async function buildActor(name) {
+/**
+ * Photograph every frame of a character and pack them onto pages. With `layer`, only that piece
+ * of gear is photographed, over her body, and saved as "name@layer".
+ */
+async function buildActor(name, layer = null) {
   const spec = cast.SHEETS[name];
   const a = await cast[name]();
+  a.show?.(layer);
+  const file = layer ? `${name}@${layer}` : name;
+  const layered = layer && /^(weapon|gloves)_/.test(layer);
+  const behind = [];
   const scene = makeScene();
   scene.add(a.root);
   const { w, h, footX, footY } = a.frame;
@@ -97,13 +104,14 @@ async function buildActor(name) {
       cut.height = b.h;
       cut.getContext('2d').drawImage(c, -b.x, -b.y);
       const shot = { key: `${anim}_${y}_${i}`, cut, b };
+      if (layered && a.behind(cam)) behind.push(shot.key);
       if (a.tip) {
         const p = a.tip.getWorldPosition(new THREE.Vector3()).project(cam);
         shot.tip = [Math.round((((p.x + 1) / 2) * w - footX) * 10) / 10, Math.round((((1 - p.y) / 2) * h - footY) * 10) / 10];
       }
       shots.push(shot);
     }
-    log(`${name} ${anim}`);
+    log(`${file} ${anim}`);
     await new Promise((r) => setTimeout(r));
   }
   // Tallest first, in rows.
@@ -133,14 +141,15 @@ async function buildActor(name) {
     c.width = PAGE;
     c.height = p.bottom + 2;
     c.getContext('2d').drawImage(p.c, 0, 0);
-    const image = `${name}-${i}.webp`;
+    const image = `${file}-${i}.webp`;
     await save(image, await toBlob(c, 'image/webp', 0.92));
     textures.push({ image, format: 'RGBA8888', size: { w: c.width, h: c.height }, scale: 1, frames: Object.entries(p.frames).map(([filename, f]) => ({ filename, ...f })) });
   }
   const anims = Object.fromEntries(Object.entries(spec.anims).map(([k, d]) => [k, { frames: d.n, yaws: d.yaws ?? spec.yaws }]));
   const tips = a.tip ? Object.fromEntries(shots.map((s) => [s.key, s.tip])) : undefined;
-  await save(`${name}.json`, JSON.stringify({ textures, meta: { res: spec.res, stride: spec.stride, middle: spec.middle, width: w, height: h, footX, footY, anims, tips } }));
-  log(`${name}: ${shots.length} frames, ${textures.map((t) => `${t.size.w}x${t.size.h}`).join(' + ')}`);
+  const gear = layer ? { behind, glow: a.glow } : undefined;
+  await save(`${file}.json`, JSON.stringify({ textures, meta: { res: spec.res, stride: spec.stride, middle: spec.middle, width: w, height: h, footX, footY, anims, tips, ...gear } }));
+  log(`${file}: ${shots.length} frames, ${textures.map((t) => `${t.size.w}x${t.size.h}`).join(' + ')}`);
   return document.getElementById('log').textContent;
 }
 
@@ -155,9 +164,55 @@ window.build = (what) => {
   if (what === 'items') return import('./items.js').then((m) => m.buildItems());
   if (what === 'title') return import('./title.js').then((m) => m.buildTitle());
   if (what === 'houses') return import('./houses.js').then((m) => m.buildHouses());
-  return cast.SHEETS[what] ? buildActor(what) : props(what, false);
+  const [who, layer] = what.split('@');
+  return cast.SHEETS[who] ? buildActor(who, layer ?? null) : props(what, false);
 };
 window.previewHouses = () => import('./houses.js').then((m) => m.buildHouses(true));
+/** The order layers are stacked in, bottom first. Weapons and gloves behind her go under the coat. */
+export const STACK = ['boots', 'back', 'chest', 'helm', 'front'];
+
+/** Look at whole outfits, put together from their layers the way the game will. */
+window.previewOutfits = async (outfits, poses, yaws, zoom = 2) => {
+  const a = await cast.witch();
+  const scene = makeScene();
+  scene.add(a.root);
+  const { w, h, footX, footY } = a.frame;
+  const out = document.createElement('canvas');
+  out.width = w * zoom * yaws.length * outfits.length;
+  out.height = h * zoom * poses.length;
+  const ctx = out.getContext('2d');
+  ctx.fillStyle = '#8b95ad';
+  ctx.fillRect(0, 0, out.width, out.height);
+  renderer.setPixelRatio(1);
+  renderer.setSize(w * zoom, h * zoom, false);
+  const cam = makeCamera(w, h, footX, footY);
+  const layer = () => {
+    renderer.render(scene, cam);
+    const c = document.createElement('canvas');
+    c.width = w * zoom;
+    c.height = h * zoom;
+    c.getContext('2d').drawImage(renderer.domElement, 0, 0);
+    return c;
+  };
+  for (const [o, outfit] of outfits.entries()) for (const [r, p] of poses.entries()) for (const [c, y] of yaws.entries()) {
+    faceYaw(a.root, y);
+    const shots = { base: [] };
+    a.show(null);
+    a.pose(...p);
+    shots.base.push(layer());
+    for (const key of outfit) {
+      a.show(key);
+      a.pose(...p);
+      const slot = key.split('_')[0];
+      const at = slot === 'weapon' || slot === 'gloves' ? (a.behind(cam) ? 'back' : 'front') : slot;
+      (shots[at] ??= []).push(layer());
+    }
+    for (const k of ['base', ...STACK]) for (const img of shots[k] ?? []) ctx.drawImage(img, (o * yaws.length + c) * w * zoom, r * h * zoom);
+  }
+  a.show(null);
+  await save('outfits.png', await toBlob(out), true);
+  return [out.width, out.height];
+};
 window.THREE = THREE;
 window.cast = cast;
 window.ready = true;

@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { SOUND_FILES } from '../src/audio/Sounds';
+import credits from '../public/sounds/CREDITS.md?raw';
 import { RECIPES } from '../src/audio/recipes';
 import { render, type Recipe } from '../src/audio/synth';
 
@@ -39,5 +41,18 @@ describe('sounds', () => {
         expect(Math.abs(s[s.length - 1])).toBeLessThan(0.02);
       }
     });
+  }
+});
+
+describe('recordings', () => {
+  const files = Object.keys(import.meta.glob('../public/sounds/*.mp3')).map((f) => f.split('/').pop());
+  for (const [name, takes] of Object.entries(SOUND_FILES)) {
+    for (const { file, from = 0, to } of takes ?? []) {
+      it(`${name}: ${file} is there, credited, and cut the right way round`, () => {
+        expect(files).toContain(file);
+        expect(credits).toContain(`| ${file} |`);
+        if (to !== undefined) expect(to).toBeGreaterThan(from);
+      });
+    }
   }
 });

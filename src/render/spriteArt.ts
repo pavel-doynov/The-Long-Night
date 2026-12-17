@@ -9,7 +9,7 @@ import { setAnchor } from './textures';
  */
 
 const KEY = 'the-long-night.art';
-const ACTORS = ['witch', 'wolf', 'snowman', 'imp', 'ghoul', 'caroler', 'bishop'] as const;
+const ACTORS = ['witch', 'wolf', 'snowman', 'imp', 'ghoul', 'caroler', 'bishop', ...['helm_witch', 'weapon_crystal', 'chest_witch'].map((g) => `witch@${g}`)] as const;
 const BUILDINGS = ['house_4x3', 'house_3x3', 'church_6x7'] as const;
 /** Pictures holding many small things, by the names the drawn art uses. */
 const PROP_SETS = ['village', 'crypt', 'loot', 'items'] as const;
@@ -37,6 +37,10 @@ interface SheetFile {
     anims: Record<string, { frames: number; yaws: number }>;
     /** Where the staff's crystal is in each frame, px from her feet. */
     tips?: Record<string, [number, number]>;
+    /** Gear only: frames where it's further away than her middle, so it goes under her coat. */
+    behind?: string[];
+    /** Gear only: the colour its tip glows, if it does. */
+    glow?: number | null;
   };
 }
 
@@ -55,10 +59,19 @@ interface PropFrame extends Box {
 
 /** All the frames of one character. */
 export class SpriteSheet {
+  private readonly back: Set<string>;
+
   constructor(
     readonly texture: string,
     readonly meta: SheetFile['meta'],
-  ) {}
+  ) {
+    this.back = new Set(meta.behind);
+  }
+
+  /** For gear: whether it's behind her in this frame. */
+  behind(frame: string): boolean {
+    return this.back.has(frame);
+  }
 
   /** Name of the frame for an action facing `yaw` (0 = right, PI/2 = toward the viewer). */
   frame(anim: string, yaw: number, index: number): string {
@@ -81,6 +94,9 @@ const sheets = new Map<string, SpriteSheet>();
 let buildings: Record<string, Omit<BuildingArt, 'key'>> = {};
 const props = new Map<string, { texture: string; frame: PropFrame }>();
 let on = true;
+/** Where each art file is, with its fingerprint. Set once the list of them has loaded. */
+let artUrl = (file: string) => `${import.meta.env.BASE_URL}sprites/${file}`;
+const pending = new Map<string, Promise<SpriteSheet | undefined>>();
 try {
   on = localStorage.getItem(KEY) !== 'drawn';
 } catch {
@@ -97,15 +113,8 @@ export function loadSpriteArt(scene: Phaser.Scene): void {
 }
 
 function queueArt(scene: Phaser.Scene, versions: Record<string, string>): void {
-  const url = (file: string) => `${import.meta.env.BASE_URL}sprites/${file}?v=${versions[file] ?? '0'}`;
-  for (const a of ACTORS) {
-    const key = `sheet_${a}`;
-    scene.load.json(key, url(`${a}.json`));
-    // The sheet says how many pictures it's spread over.
-    scene.load.once(`filecomplete-json-${key}`, (_key: string, _type: string, file: SheetFile) => {
-      file.textures.forEach((t, i) => scene.load.image(`${key}_${i}`, url(t.image)));
-    });
-  }
+  const url = (artUrl = (file: string) => `${import.meta.env.BASE_URL}sprites/${file}?v=${versions[file] ?? '0'}`);
+  for (const a of ACTORS) queueSheet(scene, a);
   scene.load.image(TITLE, url('title.webp'));
   for (const b of BUILDINGS) scene.load.image(b, url(`${b}.webp`));
   for (const s of PROP_SETS) {
@@ -115,30 +124,82 @@ function queueArt(scene: Phaser.Scene, versions: Record<string, string>): void {
   scene.load.json('houses', url('houses.json'));
 }
 
+/** Ask for a character's sheet: its list of frames, then the pictures it names. */
+function queueSheet(scene: Phaser.Scene, name: string): void {
+  const key = `sheet_${name}`;
+  scene.load.json(key, artUrl(`${name}.json`));
+  // The sheet says how many pictures it's spread over.
+  scene.load.once(`filecomplete-json-${key}`, (_key: string, _type: string, file: SheetFile) => {
+    file.textures.forEach((t, i) => scene.load.image(`${key}_${i}`, artUrl(t.image)));
+  });
+}
+
+/** Put a loaded sheet together. */
+function makeSheet(scene: Phaser.Scene, name: string): SpriteSheet | undefined {
+  const { textures, cache } = scene;
+  const key = `sheet_${name}`;
+  const file = cache.json.get(key) as SheetFile | undefined;
+  if (!file || !file.textures.every((_, i) => textures.exists(`${key}_${i}`))) return undefined;
+  const pages = file.textures.map((_, i) => textures.get(`${key}_${i}`).getSourceImage() as HTMLImageElement);
+  if (!file.textures.every((t, i) => t.size.w === pages[i].width && t.size.h === pages[i].height)) {
+    console.warn(`The picture and the list of frames for "${name}" don't belong together: drawing it instead`);
+    return undefined;
+  }
+  // No size given: each page has its own.
+  const texture = textures.create(key, pages);
+  if (!texture) return undefined;
+  file.textures.forEach((page, i) => {
+    for (const { filename, frame: f, spriteSourceSize: at, sourceSize } of page.frames) {
+      texture.add(filename, i, f.x, f.y, f.w, f.h)?.setTrim(sourceSize.w, sourceSize.h, at.x, at.y, at.w, at.h);
+    }
+  });
+  // The pictures now belong to the sheet: don't keep a second copy in graphics memory.
+  file.textures.forEach((_, i) => textures.remove(`${key}_${i}`));
+  const sheet = new SpriteSheet(key, file.meta);
+  sheets.set(name, sheet);
+  return sheet;
+}
+
+/**
+ * The sheet for a piece of the witch's gear, such as "helm_woolCap", loading it the first time.
+ * Resolves to nothing if there isn't one.
+ */
+export function gearSheet(scene: Phaser.Scene, gear: string): Promise<SpriteSheet | undefined> {
+  const name = `witch@${gear}`;
+  const ready = sheets.get(name);
+  if (ready || !on) return Promise.resolve(on ? ready : undefined);
+  let wait = pending.get(name);
+  if (!wait) {
+    wait = new Promise((resolve) => {
+      const done = () => {
+        scene.load.off('complete', done);
+        pending.delete(name);
+        resolve(makeSheet(scene, name));
+      };
+      queueSheet(scene, name);
+      scene.load.on('complete', done);
+      scene.load.start();
+    });
+    pending.set(name, wait);
+  }
+  return wait;
+}
+
+/** Free the gear she isn't wearing. Her own hat, staff and coat stay: everyone starts with them. */
+export function forgetGear(scene: Phaser.Scene, wearing: Set<string>): void {
+  for (const name of [...sheets.keys()]) {
+    const gear = name.split('@')[1];
+    if (!gear || wearing.has(gear) || (ACTORS as readonly string[]).includes(name)) continue;
+    scene.textures.remove(`sheet_${name}`);
+    scene.cache.json.remove(`sheet_${name}`);
+    sheets.delete(name);
+  }
+}
+
 /** Call once everything has loaded. */
 export function prepareSpriteArt(scene: Phaser.Scene): void {
   const { textures, cache } = scene;
-  for (const a of ACTORS) {
-    const key = `sheet_${a}`;
-    const file = cache.json.get(key) as SheetFile | undefined;
-    if (!file || !file.textures.every((_, i) => textures.exists(`${key}_${i}`))) continue;
-    const pages = file.textures.map((_, i) => textures.get(`${key}_${i}`).getSourceImage() as HTMLImageElement);
-    if (!file.textures.every((t, i) => t.size.w === pages[i].width && t.size.h === pages[i].height)) {
-      console.warn(`The picture and the list of frames for "${a}" don't belong together: drawing it instead`);
-      continue;
-    }
-    // No size given: each page has its own.
-    const texture = textures.create(key, pages);
-    if (!texture) continue;
-    file.textures.forEach((page, i) => {
-      for (const { filename, frame: f, spriteSourceSize: at, sourceSize } of page.frames) {
-        texture.add(filename, i, f.x, f.y, f.w, f.h)?.setTrim(sourceSize.w, sourceSize.h, at.x, at.y, at.w, at.h);
-      }
-    });
-    // The pictures now belong to the sheet: don't keep a second copy in graphics memory.
-    file.textures.forEach((_, i) => textures.remove(`${key}_${i}`));
-    sheets.set(a, new SpriteSheet(key, file.meta));
-  }
+  for (const a of ACTORS) makeSheet(scene, a);
   for (const s of PROP_SETS) {
     const texture = `props_${s}`;
     const frames = cache.json.get(texture) as Record<string, PropFrame> | undefined;
