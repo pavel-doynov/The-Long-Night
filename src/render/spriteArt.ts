@@ -9,10 +9,15 @@ import { setAnchor } from './textures';
  */
 
 const KEY = 'the-long-night.art';
-const ACTORS = ['witch', 'wolf', 'snowman', 'imp', 'ghoul', 'caroler', 'bishop', ...['helm_witch', 'weapon_crystal', 'chest_witch'].map((g) => `witch@${g}`)] as const;
+/** Loaded before the title screen: everything the village needs. */
+const START_ACTORS = ['witch', 'wolf', 'snowman', ...['helm_witch', 'weapon_crystal', 'chest_witch'].map((g) => `witch@${g}`)];
+/** Only found below ground: loaded in the background once the game runs, which halves the first wait. */
+const CRYPT_ACTORS = ['imp', 'ghoul', 'caroler', 'bishop'];
+const ACTORS = [...START_ACTORS, ...CRYPT_ACTORS];
 const BUILDINGS = ['house_4x3', 'house_3x3', 'church_6x7'] as const;
-/** Pictures holding many small things, by the names the drawn art uses. */
-const PROP_SETS = ['village', 'crypt', 'loot', 'items'] as const;
+/** Pictures holding many small things, by the names the drawn art uses. The crypt's comes later. */
+const PROP_SETS = ['village', 'loot', 'items'] as const;
+const CRYPT_PROPS = 'crypt';
 const TITLE = 'title_rendered';
 
 interface Box {
@@ -116,7 +121,7 @@ export function loadSpriteArt(scene: Phaser.Scene): void {
 
 function queueArt(scene: Phaser.Scene, versions: Record<string, string>): void {
   const url = (artUrl = (file: string) => `${import.meta.env.BASE_URL}sprites/${file}?v=${versions[file] ?? '0'}`);
-  for (const a of ACTORS) queueSheet(scene, a);
+  for (const a of START_ACTORS) queueSheet(scene, a);
   scene.load.image(TITLE, url('title.webp'));
   for (const b of BUILDINGS) scene.load.image(b, url(`${b}.webp`));
   for (const s of PROP_SETS) {
@@ -280,7 +285,7 @@ export function forgetGear(scene: Phaser.Scene, wearing: Set<string>): void {
 /** Call once everything has loaded. */
 export function prepareSpriteArt(scene: Phaser.Scene): void {
   const { textures, cache } = scene;
-  for (const a of ACTORS) makeSheet(scene, a);
+  for (const a of START_ACTORS) makeSheet(scene, a);
   for (const s of PROP_SETS) {
     const texture = `props_${s}`;
     const frames = cache.json.get(texture) as Record<string, PropFrame> | undefined;
@@ -293,6 +298,43 @@ export function prepareSpriteArt(scene: Phaser.Scene): void {
   buildings = {};
   const meta = (cache.json.get('houses') ?? {}) as typeof buildings;
   for (const b of BUILDINGS) if (meta[b] && textures.exists(b)) buildings[b] = meta[b];
+}
+
+let cryptArt: Promise<void> | null = null;
+
+/**
+ * Start loading what's only found below ground, one picture at a time so no single moment of the
+ * game pays for all of it. Call once everything for the village is in.
+ */
+export function loadCryptArt(scene: Phaser.Scene): Promise<void> {
+  cryptArt ??= (async () => {
+    for (const name of CRYPT_ACTORS) await (pending.get(name) ?? fetchSheet(scene, name));
+    await fetchProps(scene, CRYPT_PROPS);
+  })();
+  return cryptArt;
+}
+
+/** Resolves once the art for this kind of level is in (at once for the village, or when drawing in code). */
+export function artFor(kind: 'village' | 'crypt'): Promise<void> {
+  return kind === 'village' || !on || !cryptArt ? Promise.resolve() : cryptArt;
+}
+
+/** A picture of small things, loaded the same hitch-free way as gear. */
+async function fetchProps(scene: Phaser.Scene, set: string): Promise<void> {
+  const texture = `props_${set}`;
+  try {
+    const frames = (await (await fetch(artUrl(`${set}.json`))).json()) as Record<string, PropFrame>;
+    const page = await (decodeAway(artUrl(`${set}.webp`)) ?? createImageBitmap(await (await fetch(artUrl(`${set}.webp`))).blob(), { premultiplyAlpha: 'premultiply' }));
+    if (scene.textures.exists(texture)) return;
+    const t = scene.textures.create(texture, [page as unknown as HTMLImageElement]);
+    if (!t) return;
+    for (const [name, frame] of Object.entries(frames)) {
+      t.add(name, 0, frame.x, frame.y, frame.w, frame.h);
+      props.set(name, { texture, frame });
+    }
+  } catch (e) {
+    console.warn(`Could not load the ${set} props`, e);
+  }
 }
 
 /** Switch between rendered and drawn art. Scenes pick it up when they're built. */

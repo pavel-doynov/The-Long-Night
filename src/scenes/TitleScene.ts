@@ -3,7 +3,7 @@ import { sounds } from '../audio/Sounds';
 import { creditLines } from '../credits';
 import { canvasTexture, ellipse, fillPoly, linear, radial, type Pt } from '../render/canvas';
 import { Snowfall } from '../render/Snowfall';
-import { titleArt } from '../render/spriteArt';
+import { artFor, titleArt } from '../render/spriteArt';
 import type { SaveStore } from '../save';
 import { Rng } from '../sim/rng';
 import { Session, type SaveGame, type SessionData } from '../sim/session';
@@ -126,8 +126,13 @@ export class TitleScene extends Phaser.Scene {
     this.registry.set('session', session);
     const store = this.registry.get('save') as SaveStore;
     store.follow(session);
-    this.cameras.main.fadeOut(350, 4, 6, 14);
-    this.time.delayedCall(370, () => this.scene.start(sceneFor(session.current)));
+    // A game saved in the crypt waits for the crypt's art, which loads behind the title screen.
+    const slow = this.time.delayedCall(200, () => this.hint.setText('Lighting the way down…').setColor('#ffd27a'));
+    void artFor(session.current.kind).then(() => {
+      slow.remove();
+      this.cameras.main.fadeOut(350, 4, 6, 14);
+      this.time.delayedCall(370, () => this.scene.start(sceneFor(session.current)));
+    });
   }
 
   private addButton(text: string, detail: string, act: () => void): void {

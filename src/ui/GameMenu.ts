@@ -7,6 +7,10 @@ const FONT = 'Georgia, serif';
 const BAR_X = 120;
 const BAR_W = 168;
 const SOUND_Y = 136;
+/** Where the word "Sound" sits; clicking it mutes or brings the sound back. */
+const LABEL_X = 72;
+/** The level the sound comes back at when it was off from the start. */
+const DEFAULT_LEVEL = 0.7;
 
 const ROWS = [
   { id: 'resume', y: 84, label: 'Continue' },
@@ -20,8 +24,14 @@ export class GameMenu {
   private readonly root: Phaser.GameObjects.Container;
   private readonly marker: Phaser.GameObjects.Rectangle;
   private readonly fill: Phaser.GameObjects.Rectangle;
+  private readonly knob: Phaser.GameObjects.Arc;
+  private readonly label: Phaser.GameObjects.Text;
   private readonly percent: Phaser.GameObjects.Text;
   private sliding = false;
+  /** The pointer is over "Sound". */
+  private overLabel = false;
+  /** The last level she chose above nothing, which un-muting goes back to. */
+  private heard = sounds.volume > 0 ? sounds.volume : DEFAULT_LEVEL;
 
   constructor(
     private readonly scene: Phaser.Scene,
@@ -32,6 +42,8 @@ export class GameMenu {
     const text = (x: number, y: number, s: string, size: number, color: string) => scene.add.text(x, y, s, { fontFamily: FONT, fontSize: `${size}px`, color }).setOrigin(0.5);
     this.marker = scene.add.rectangle(WIDTH / 2, 0, WIDTH - 24, 40, 0xffd27a, 0.16).setVisible(false);
     this.fill = scene.add.rectangle(BAR_X, SOUND_Y, 1, 10, 0xe0a848).setOrigin(0, 0.5);
+    this.knob = scene.add.circle(BAR_X, SOUND_Y, 8, 0xf3dfb0).setStrokeStyle(2, 0xb8924e);
+    this.label = text(LABEL_X, SOUND_Y, 'Sound', 17, '#f4ecd8');
     this.percent = text(WIDTH / 2, SOUND_Y + 21, '', 12, '#98a3c0');
     this.root = scene.add
       .container(0, 0, [
@@ -40,9 +52,10 @@ export class GameMenu {
         scene.add.rectangle(16, 54, WIDTH - 32, 1, 0x6b5632).setOrigin(0),
         this.marker,
         ...ROWS.map((r) => text(WIDTH / 2, r.y, r.label, 18, '#f4ecd8')),
-        text(72, SOUND_Y, 'Sound', 17, '#f4ecd8'),
+        this.label,
         scene.add.rectangle(BAR_X, SOUND_Y, BAR_W, 12, 0x0b0f1c).setOrigin(0, 0.5).setStrokeStyle(1, 0x8a7040),
         this.fill,
+        this.knob,
         this.percent,
       ])
       .setDepth(depth + 1)
@@ -52,7 +65,7 @@ export class GameMenu {
   toggle(on = !this.open): void {
     if (on === this.open) return;
     this.open = on;
-    this.sliding = false;
+    this.sliding = this.overLabel = false;
     this.shade.setVisible(on);
     this.root.setVisible(on);
     this.showVolume();
@@ -73,6 +86,7 @@ export class GameMenu {
     if (row) sounds.play('click');
     if (row === 'resume') this.toggle(false);
     else if (row === 'leave') this.actions.onLeave();
+    else if (this.onLabel(l)) this.toggleMute();
     else if (Math.abs(l.y - SOUND_Y) < 16 && l.x > BAR_X - 14 && l.x < BAR_X + BAR_W + 14) {
       this.sliding = true;
       this.slideTo(l.x);
@@ -80,8 +94,11 @@ export class GameMenu {
   }
 
   onUp(): void {
-    // Let her hear how loud that is.
-    if (this.sliding) sounds.play('coins');
+    if (this.sliding) {
+      if (sounds.volume > 0) this.heard = sounds.volume;
+      // Let her hear how loud that is.
+      sounds.play('click');
+    }
     this.sliding = false;
   }
 
@@ -92,6 +109,21 @@ export class GameMenu {
     const row = ROWS.find((r) => r.id === this.rowAt(l));
     this.marker.setVisible(!!row);
     if (row) this.marker.setY(row.y);
+    const over = !this.sliding && this.onLabel(l);
+    if (over !== this.overLabel) {
+      this.overLabel = over;
+      this.showVolume();
+    }
+  }
+
+  /** Off, or back to the level she had before. Dragging the bar down to nothing counts as off too. */
+  private toggleMute(): void {
+    if (sounds.volume > 0) {
+      this.heard = sounds.volume;
+      sounds.volume = 0;
+    } else sounds.volume = this.heard;
+    this.showVolume();
+    sounds.play('click');
   }
 
   private slideTo(x: number): void {
@@ -100,8 +132,16 @@ export class GameMenu {
   }
 
   private showVolume(): void {
+    const on = sounds.volume > 0;
     this.fill.setSize(Math.max(0.01, BAR_W * sounds.volume), 10);
-    this.percent.setText(sounds.volume > 0 ? `${Math.round(sounds.volume * 100)}%` : 'Off');
+    this.knob.setX(BAR_X + BAR_W * sounds.volume);
+    this.label.setColor(this.overLabel ? '#ffd27a' : on ? '#f4ecd8' : '#7d869e');
+    if (this.overLabel) this.percent.setText(on ? 'Click to mute' : 'Click to turn the sound on');
+    else this.percent.setText(on ? `${Math.round(sounds.volume * 100)}%` : 'Off');
+  }
+
+  private onLabel(l: { x: number; y: number }): boolean {
+    return Math.abs(l.x - LABEL_X) < 36 && Math.abs(l.y - SOUND_Y) < 16;
   }
 
   private rowAt(l: { x: number; y: number }): (typeof ROWS)[number]['id'] | null {

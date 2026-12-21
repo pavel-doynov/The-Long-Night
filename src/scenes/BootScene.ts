@@ -1,7 +1,7 @@
 import Phaser from 'phaser';
 import { COMBAT_DEFS, CRYPT, TILE_DEFS, VILLAGE_MAP } from '../data';
 import { generateLootTextures } from '../render/itemArt';
-import { loadSpriteArt, prepareSpriteArt } from '../render/spriteArt';
+import { loadCryptArt, loadSpriteArt, prepareSpriteArt } from '../render/spriteArt';
 import { generateTextures } from '../render/textures';
 import { browserStorage, SaveStore } from '../save';
 import { Session, type SessionData } from '../sim/session';
@@ -23,6 +23,8 @@ export class BootScene extends Phaser.Scene {
 
   create(): void {
     prepareSpriteArt(this);
+    // The crypt's art comes in behind the title screen and the village.
+    void loadCryptArt(this);
     generateTextures(this);
     generateLootTextures(this);
     const data: SessionData = { defs: COMBAT_DEFS, village: VILLAGE_MAP, tiles: TILE_DEFS, crypt: CRYPT };

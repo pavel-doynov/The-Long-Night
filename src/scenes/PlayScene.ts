@@ -14,7 +14,7 @@ import { worldToScreen } from '../render/iso';
 import { LanternView } from '../render/LanternView';
 import { LightLayer, type Light } from '../render/LightLayer';
 import { LIGHT_HEIGHT, setAnchor } from '../render/textures';
-import { toggleSpriteArt } from '../render/spriteArt';
+import { artFor, toggleSpriteArt } from '../render/spriteArt';
 import { WitchView, WORN } from '../render/WitchView';
 import type { SaveStore } from '../save';
 import type { Level, Session } from '../sim/session';
@@ -263,7 +263,13 @@ export abstract class PlayScene<L extends Level = Level> extends Phaser.Scene {
     this.cameras.main.fadeOut(LEAVE_MS, 4, 6, 14);
     this.time.delayedCall(LEAVE_MS + 20, () => {
       this.session.go(to);
-      this.scene.start(sceneFor(this.session.current));
+      const next = this.session.current;
+      // Down the stairs before the crypt's art is in, she waits for it, rarely for long.
+      const slow = this.time.delayedCall(250, () => this.hud.say('The way down is dark…', '#c9d4ec'));
+      void artFor(next.kind).then(() => {
+        slow.remove();
+        this.scene.start(sceneFor(next));
+      });
     });
   }
 

@@ -285,6 +285,7 @@ A small piece of Region 1 that feels like Diablo.
 | 2026-12-18 | Gear sheets loaded while playing are decoded on a worker with ImageDecoder and handed over as bitmaps (`spriteArt.ts`). Loading them as images stalled the game 40–210 ms each time she put something new on: Firefox decodes on the page's thread for images and createImageBitmap, even from a worker | Found by a bot playing all of M1 |
 | 2026-12-21 | Gloves are drawn one hand at a time: their sheet has "l/…" and "r/…" frames, each with its own behind-her flag, shown as two sprites from one picture | One layer for both hands put the far hand on top of her coat when she walked sideways |
 | 2026-12-21 | The bag has a "Drop the N common items" button (command `dropRarity`): they go on the ground at her feet, so nothing is lost by a misclick, and the full-bag message points to it. No selling or salvaging until there's a merchant (M2) | In a bot playthrough the bag filled 23 times in under four minutes |
+| 2026-12-21 | The crypt's art (imps, ghouls, carolers, the Coal Bishop, crypt props, about 9 MB) loads in the background once the game runs (`loadCryptArt`), one picture at a time; going down, or continuing a game saved there, waits for it if needed (`artFor`). The start load fell from about 31 MB to 22 MB; most of what's left is the witch (about 14 MB), needed at once | A shorter wait before the title screen, for when the game is online |
 
 ## 11. Open questions for the user
 - Solo or with a team?
