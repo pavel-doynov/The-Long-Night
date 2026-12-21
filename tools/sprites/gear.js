@@ -199,25 +199,26 @@ export async function fitGear(f, own) {
   const hands = /^(hand|thumb|index|middle|ring|pinky)/;
   const feet = /^(foot|ball|calf)/;
   const handMeshes = skinned.filter((m) => m.geometry.index && m.skeleton);
+  // Each hand on its own: one can be in front of her while the other is behind.
   const glove = (key, mat, puff, cuffColor) => {
-    const objects = [];
-    for (const src of handMeshes) {
-      const c = copyOf(src, (b) => hands.test(b));
-      if (!c.geometry.index.count) {
-        c.removeFromParent();
-        continue;
+    const sides = { l: [], r: [] };
+    for (const s of ['l', 'r']) {
+      for (const src of handMeshes) {
+        const c = copyOf(src, (b) => hands.test(b) && b.endsWith(`_${s}`));
+        if (!c.geometry.index.count) {
+          c.removeFromParent();
+          continue;
+        }
+        c.material = puffed(mat, puff);
+        sides[s].push(c);
       }
-      c.material = puffed(mat, puff);
-      objects.push(c);
-    }
-    for (const s of ['_l', '_r']) {
       const ring = fluff(0.04, 0.017, cuffColor);
-      ring.position.copy(f.at(`hand${s}`).lerp(f.at(`lowerarm${s}`), 0.12));
+      ring.position.copy(f.at(`hand_${s}`).lerp(f.at(`lowerarm_${s}`), 0.12));
       ring.rotation.z = Math.PI / 2;
-      fasten(f, ring, `lowerarm${s}`);
-      objects.push(ring);
+      fasten(f, ring, `lowerarm_${s}`);
+      sides[s].push(ring);
     }
-    add(key, objects);
+    add(key, [...sides.l, ...sides.r], { sides });
   };
   const mitten = knit('#3f8a68', [[0.3, 0.05, '#f4ece0'], [0.42, 0.1, '#f4ece0'], [0.45, 0.04, '#b3303f']]);
   mitten.repeat.set(2, 2);

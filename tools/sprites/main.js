@@ -82,6 +82,7 @@ async function buildActor(name, layer = null) {
   a.show?.(layer);
   const file = layer ? `${name}@${layer}` : name;
   const layered = layer && /^(weapon|gloves)_/.test(layer);
+  const hands = !!layer && !!a.hand?.(null);
   const behind = [];
   const scene = makeScene();
   scene.add(a.root);
@@ -96,20 +97,24 @@ async function buildActor(name, layer = null) {
     for (let i = 0; i < d.n; i++) for (let y = 0; y < yaws; y++) {
       faceYaw(a.root, (y / yaws) * Math.PI * 2);
       a.pose(...d.at(i));
-      renderer.render(scene, cam);
-      const c = inked(renderer.domElement, W, H, spec.res);
-      const b = bounds(c);
-      const cut = document.createElement('canvas');
-      cut.width = b.w;
-      cut.height = b.h;
-      cut.getContext('2d').drawImage(c, -b.x, -b.y);
-      const shot = { key: `${anim}_${y}_${i}`, cut, b };
-      if (layered && a.behind(cam)) behind.push(shot.key);
-      if (a.tip) {
-        const p = a.tip.getWorldPosition(new THREE.Vector3()).project(cam);
-        shot.tip = [Math.round((((p.x + 1) / 2) * w - footX) * 10) / 10, Math.round((((1 - p.y) / 2) * h - footY) * 10) / 10];
+      // Gloves: each hand is its own frame, "l/…" and "r/…", so each can be in front or behind.
+      for (const side of hands ? ['l', 'r'] : [null]) {
+        if (hands) a.hand(side);
+        renderer.render(scene, cam);
+        const c = inked(renderer.domElement, W, H, spec.res);
+        const b = bounds(c);
+        const cut = document.createElement('canvas');
+        cut.width = b.w;
+        cut.height = b.h;
+        cut.getContext('2d').drawImage(c, -b.x, -b.y);
+        const shot = { key: `${side ? `${side}/` : ''}${anim}_${y}_${i}`, cut, b };
+        if (layered && a.behind(cam, side)) behind.push(shot.key);
+        if (a.tip) {
+          const p = a.tip.getWorldPosition(new THREE.Vector3()).project(cam);
+          shot.tip = [Math.round((((p.x + 1) / 2) * w - footX) * 10) / 10, Math.round((((1 - p.y) / 2) * h - footY) * 10) / 10];
+        }
+        shots.push(shot);
       }
-      shots.push(shot);
     }
     log(`${file} ${anim}`);
     await new Promise((r) => setTimeout(r));
@@ -147,7 +152,7 @@ async function buildActor(name, layer = null) {
   }
   const anims = Object.fromEntries(Object.entries(spec.anims).map(([k, d]) => [k, { frames: d.n, yaws: d.yaws ?? spec.yaws }]));
   const tips = a.tip ? Object.fromEntries(shots.map((s) => [s.key, s.tip])) : undefined;
-  const gear = layer ? { behind, glow: a.glow } : undefined;
+  const gear = layer ? { behind, glow: a.glow, hands: hands || undefined } : undefined;
   await save(`${file}.json`, JSON.stringify({ textures, meta: { res: spec.res, stride: spec.stride, middle: spec.middle, width: w, height: h, footX, footY, anims, tips, ...gear } }));
   log(`${file}: ${shots.length} frames, ${textures.map((t) => `${t.size.w}x${t.size.h}`).join(' + ')}`);
   return document.getElementById('log').textContent;

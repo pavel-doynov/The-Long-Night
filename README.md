@@ -11,6 +11,18 @@ npm test           # unit tests (Vitest)
 npm run build      # typecheck + production build
 ```
 
+## Publishing
+
+The game is published on GitHub Pages by `.github/workflows/pages.yml`, which runs the tests, builds and deploys
+on every push to `main` (it can also be started by hand from the Actions tab).
+
+1. Push to `main`.
+2. On GitHub, open Settings → Pages and set Source to **GitHub Actions** (only needed once).
+
+The game is then at https://pavel-doynov.github.io/The-Long-Night/. Production builds use `/The-Long-Night/`
+as their base path (set in `vite.config.ts`); `npm run dev` stays at `/`. GitHub Pages on a private repository
+needs a paid plan (Pro, Team or Enterprise); on a free account the repository must be public.
+
 ## Controls
 
 - **Left click on the ground**: walk there. Hold to keep walking toward the cursor.

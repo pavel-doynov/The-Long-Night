@@ -283,6 +283,7 @@ A small piece of Region 1 that feels like Diablo.
 | 2026-12-17 | Sounds in the world are played through a shared echo for the place (`Space` in `src/audio/Sounds.ts`), and duller with distance. A frame's sounds are played together, so one can stand in for another at the same spot: an ice shard's hit replaces the thud of the enemy it hits | Recordings sounded pasted on, and two hits at once sounded wrong |
 | 2026-12-18 | Credits on the title screen: the art (Quaternius, KayKit; no credit required, given anyway), every recording, with the CC BY ones in full (title, author, licence, link) and a note that some are cut or filtered | CC BY needs it before the game is shared |
 | 2026-12-18 | Gear sheets loaded while playing are decoded on a worker with ImageDecoder and handed over as bitmaps (`spriteArt.ts`). Loading them as images stalled the game 40–210 ms each time she put something new on: Firefox decodes on the page's thread for images and createImageBitmap, even from a worker | Found by a bot playing all of M1 |
+| 2026-12-21 | Gloves are drawn one hand at a time: their sheet has "l/…" and "r/…" frames, each with its own behind-her flag, shown as two sprites from one picture | One layer for both hands put the far hand on top of her coat when she walked sideways |
 
 ## 11. Open questions for the user
 - Solo or with a team?

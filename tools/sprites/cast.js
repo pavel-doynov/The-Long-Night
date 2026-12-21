@@ -305,12 +305,15 @@ export async function witch() {
     }
   };
   show(null);
-  /** Whether the piece shown is further from the eye than her middle: it's drawn under her coat then. */
-  const behind = (cam) => {
+  /**
+   * Whether the piece shown (or one hand of it, `side`) is further from the eye than her middle: it's
+   * drawn under her coat then.
+   */
+  const behind = (cam, side = null) => {
     const piece = showing && gear.pieces[showing];
     if (!piece) return false;
     const box = new THREE.Box3();
-    for (const o of piece.objects) box.expandByObject(o);
+    for (const o of side ? piece.sides[side] : piece.objects) box.expandByObject(o);
     const mid = f.bones.spine_02[0].getWorldPosition(new THREE.Vector3());
     const at = box.getCenter(new THREE.Vector3());
     const toEye = cam.getWorldDirection(new THREE.Vector3()).negate();
@@ -391,6 +394,12 @@ export async function witch() {
     pose,
     show,
     behind,
+    /** Only this hand of the gloves shown, or both (`null`). */
+    hand(side) {
+      const sides = showing && gear.pieces[showing]?.sides;
+      if (sides) for (const [s, objects] of Object.entries(sides)) for (const o of objects) o.visible = !side || s === side;
+      return !!sides;
+    },
     layers: GEAR_LAYERS,
     /** Where the shown weapon's tip is, if it has one, and the colour it glows. */
     get tip() {

@@ -31,8 +31,11 @@ const STACK = { boots: 1, back: 2, chest: 3, helm: 4, front: 5 } as const;
 interface Layer {
   gear: string;
   sheet: SpriteSheet;
-  sprite: Phaser.GameObjects.Image;
+  /** One picture, or one for each hand. `side` goes before the frame's name: "", "l/" or "r/". */
+  sprites: { side: string; image: Phaser.GameObjects.Image }[];
 }
+
+const drop = (layer: Layer | undefined) => layer?.sprites.forEach(({ image }) => image.destroy());
 
 /** Ease an angle toward a target the short way round. */
 function turnToward(angle: number, target: number, k: number): number {
@@ -121,7 +124,7 @@ export class WitchView {
       if (this.wanted.has(slot) && this.wanted.get(slot) === gear) continue;
       this.wanted.set(slot, gear);
       if (!gear) {
-        this.layers.get(slot)?.sprite.destroy();
+        drop(this.layers.get(slot));
         this.layers.delete(slot);
         continue;
       }
@@ -133,12 +136,17 @@ export class WitchView {
           if (fallback && fallback !== gear) this.wear({ ...this.wornNow(), [slot]: undefined });
           return;
         }
-        this.layers.get(slot)?.sprite.destroy();
-        const sprite = this.scene.add
-          .image(this.sprite.x, this.sprite.y, sheet.texture, this.frameName || sheet.frame('idle', 0, 0))
-          .setOrigin(this.sprite.originX, this.sprite.originY)
-          .setScale(this.sprite.scaleX);
-        this.layers.set(slot, { gear, sheet, sprite });
+        drop(this.layers.get(slot));
+        const frame = this.frameName || sheet.frame('idle', 0, 0);
+        const sprites = (sheet.meta.hands ? ['l/', 'r/'] : ['']).map((side) => ({
+          side,
+          image: this.scene.add
+            .image(this.sprite.x, this.sprite.y, sheet.texture, side + frame)
+            .setOrigin(this.sprite.originX, this.sprite.originY)
+            .setScale(this.sprite.scaleX)
+            .setAlpha(this.sprite.alpha),
+        }));
+        this.layers.set(slot, { gear, sheet, sprites });
         // Keep what she's about to wear and what's still on her while the rest loads
         const keep = new Set([...this.wanted.values(), ...[...this.layers.values()].map((l) => l.gear)]);
         forgetGear(this.scene, new Set([...keep].filter((g): g is string => !!g)));
@@ -174,7 +182,7 @@ export class WitchView {
   setGuarded(guarded: boolean): void {
     const alpha = guarded ? 0.6 + 0.3 * Math.sin(this.pose.time * 18) : 1;
     this.sprite.setAlpha(alpha);
-    for (const { sprite } of this.layers.values()) sprite.setAlpha(alpha);
+    for (const layer of this.layers.values()) for (const { image } of layer.sprites) image.setAlpha(alpha);
   }
 
   /**
@@ -228,12 +236,15 @@ export class WitchView {
     this.hurt = Math.max(0, this.hurt - dt);
     if (this.hurt > 0) this.sprite.setTint(0xff7a7a);
     else this.sprite.clearTint();
-    for (const [slot, { sheet, sprite }] of this.layers) {
-      const place = slot === 'weapon' || slot === 'gloves' ? (sheet.behind(this.frameName) ? 'back' : 'front') : slot;
-      if (sprite.frame.name !== this.frameName) sprite.setFrame(this.frameName, false, false);
-      sprite.setPosition(this.sprite.x, y).setRotation(this.sprite.rotation).setDepth(depth + STACK[place] * 1e-4);
-      if (this.hurt > 0) sprite.setTint(0xff7a7a);
-      else sprite.clearTint();
+    for (const [slot, { sheet, sprites }] of this.layers) {
+      for (const { side, image } of sprites) {
+        const frame = side + this.frameName;
+        const place = slot === 'weapon' || slot === 'gloves' ? (sheet.behind(frame) ? 'back' : 'front') : slot;
+        if (image.frame.name !== frame) image.setFrame(frame, false, false);
+        image.setPosition(this.sprite.x, y).setRotation(this.sprite.rotation).setDepth(depth + STACK[place] * 1e-4);
+        if (this.hurt > 0) image.setTint(0xff7a7a);
+        else image.clearTint();
+      }
     }
     const staff = this.layers.get('weapon')?.sheet;
     const glows = !this.sheet || !!staff?.meta.glow;

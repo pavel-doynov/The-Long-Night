@@ -74,6 +74,10 @@ export class TitleScene extends Phaser.Scene {
     });
     this.addButton('Credits', '', () => this.openCredits());
     this.hint = this.add.text(0, 0, 'The game saves by itself as you play', { fontFamily: FONT, fontSize: '14px', color: '#8f9fc2', stroke: '#0a0d18', strokeThickness: 3 }).setOrigin(0.5, 1).setDepth(10);
+    // Walking and spells need left and right clicks, which a phone or tablet without a mouse can't do.
+    if (!window.matchMedia('(any-pointer: fine)').matches) {
+      this.hint.setText('Best played on a computer with a mouse').setFontSize(16).setColor('#ffd27a');
+    }
 
     this.input.on('pointerdown', (p: Phaser.Input.Pointer) => {
       if (this.credits) {

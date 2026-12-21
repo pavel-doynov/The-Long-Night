@@ -41,6 +41,8 @@ interface SheetFile {
     behind?: string[];
     /** Gear only: the colour its tip glows, if it does. */
     glow?: number | null;
+    /** Gloves: each hand has its own frames, "l/…" and "r/…", so one can be in front while the other is behind. */
+    hands?: boolean;
   };
 }
 
