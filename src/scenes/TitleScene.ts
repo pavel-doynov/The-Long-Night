@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { sounds } from '../audio/Sounds';
+import { creditLines } from '../credits';
 import { canvasTexture, ellipse, fillPoly, linear, radial, type Pt } from '../render/canvas';
 import { Snowfall } from '../render/Snowfall';
 import { titleArt } from '../render/spriteArt';
@@ -29,6 +30,14 @@ export class TitleScene extends Phaser.Scene {
   private hint!: Phaser.GameObjects.Text;
   private sure = false;
   private starting = false;
+  /** The credits, while they're open. */
+  private credits: {
+    root: Phaser.GameObjects.Container;
+    list: Phaser.GameObjects.Container;
+    view: Phaser.GameObjects.Graphics;
+    panel: Phaser.Geom.Rectangle;
+    room: number;
+  } | null = null;
 
   constructor() {
     super('Title');
@@ -37,6 +46,7 @@ export class TitleScene extends Phaser.Scene {
   create(): void {
     this.sure = this.starting = false;
     this.buttons = [];
+    this.credits = null;
     this.cameras.main.setBackgroundColor('#0a1020').setScroll(0, 0);
     const picture = titleArt(this) ?? 'title_back';
     if (!this.textures.exists(picture)) paintBackdrop(this);
@@ -62,17 +72,26 @@ export class TitleScene extends Phaser.Scene {
       }
       this.begin(new Session(Math.floor(Math.random() * 1_000_000), this.registry.get('data') as SessionData));
     });
+    this.addButton('Credits', '', () => this.openCredits());
     this.hint = this.add.text(0, 0, 'The game saves by itself as you play', { fontFamily: FONT, fontSize: '14px', color: '#8f9fc2', stroke: '#0a0d18', strokeThickness: 3 }).setOrigin(0.5, 1).setDepth(10);
 
     this.input.on('pointerdown', (p: Phaser.Input.Pointer) => {
+      if (this.credits) {
+        // A click anywhere but on the list closes them.
+        if (!this.credits.panel.contains(p.x, p.y) || p.y > this.credits.panel.bottom - 44) this.closeCredits();
+        return;
+      }
       const b = this.buttonAt(p.x, p.y);
       if (!b || this.starting) return;
       sounds.play('click');
       b.act();
     });
     this.input.keyboard?.on('keydown-ENTER', () => {
-      if (!this.starting) this.buttons[0].act();
+      if (this.credits) this.closeCredits();
+      else if (!this.starting) this.buttons[0].act();
     });
+    this.input.keyboard?.on('keydown-ESC', () => this.closeCredits());
+    this.input.on('wheel', (_p: Phaser.Input.Pointer, _o: unknown, _dx: number, dy: number) => this.scrollCredits(dy));
     this.layout();
     this.scale.on('resize', this.layout, this);
     this.events.once('shutdown', () => this.scale.off('resize', this.layout, this));
@@ -81,7 +100,7 @@ export class TitleScene extends Phaser.Scene {
 
   update(_time: number, delta: number): void {
     this.snow.update(Math.min(delta / 1000, 0.1));
-    const over = this.buttonAt(this.input.activePointer.x, this.input.activePointer.y);
+    const over = this.credits ? undefined : this.buttonAt(this.input.activePointer.x, this.input.activePointer.y);
     for (const b of this.buttons) b.box.setFillStyle(b === over ? 0x3a3550 : 0x151d34, b === over ? 0.95 : 0.88).setStrokeStyle(2, b === over ? 0xffd27a : 0xb8924e);
     this.input.manager.canvas.style.cursor = over ? 'pointer' : 'default';
   }
@@ -112,6 +131,64 @@ export class TitleScene extends Phaser.Scene {
     this.buttons.push({ root, box, label, note, act });
   }
 
+  /** Who made what's in the game: the art, the sounds and the tools. */
+  private openCredits(): void {
+    this.closeCredits();
+    const { width: w, height: h } = this.scale;
+    const pw = Math.min(820, w - 40);
+    const ph = Math.min(620, h - 50);
+    const panel = new Phaser.Geom.Rectangle((w - pw) / 2, (h - ph) / 2, pw, ph);
+    const dim = this.add.rectangle(0, 0, w, h, 0x04060e, 0.72).setOrigin(0);
+    const box = this.add.rectangle(panel.x, panel.y, pw, ph, 0x111830, 0.97).setOrigin(0).setStrokeStyle(2, 0xb8924e);
+    const heading = this.add.text(w / 2, panel.y + 18, 'Credits', { fontFamily: FONT, fontSize: '30px', color: '#f3e3bd' }).setOrigin(0.5, 0);
+    const close = this.add
+      .text(w / 2, panel.bottom - 14, 'Close', { fontFamily: FONT, fontSize: '18px', color: '#ffd27a' })
+      .setOrigin(0.5, 1);
+
+    // The list, in a window of its own that the mouse wheel scrolls.
+    const top = panel.y + 66;
+    const room = panel.bottom - 50 - top;
+    const list = this.add.container(panel.x + 30, top);
+    let y = 0;
+    for (const line of creditLines()) {
+      if (!line) {
+        y += 10;
+        continue;
+      }
+      const head = line.startsWith('# ');
+      const t = this.add.text(0, y, head ? line.slice(2) : line, {
+        fontFamily: FONT,
+        fontSize: head ? '19px' : '14px',
+        color: head ? '#ffd27a' : '#c9d4ec',
+        wordWrap: { width: pw - 60 },
+      });
+      list.add(t);
+      y += t.height + (head ? 6 : 3);
+    }
+    list.setData('height', y);
+    const view = this.make.graphics({}, false).fillRect(panel.x, top, pw, room);
+    list.setMask(view.createGeometryMask());
+
+    const root = this.add.container(0, 0, [dim, box, heading, list, close]).setDepth(30);
+    this.credits = { root, list, view, panel, room };
+  }
+
+  private scrollCredits(dy: number): void {
+    const c = this.credits;
+    if (!c) return;
+    const top = c.panel.y + 66;
+    const lowest = top - Math.max(0, (c.list.getData('height') as number) - c.room);
+    c.list.y = Phaser.Math.Clamp(c.list.y - dy * 0.5, lowest, top);
+  }
+
+  private closeCredits(): void {
+    if (!this.credits) return;
+    this.credits.list.clearMask(true);
+    this.credits.view.destroy();
+    this.credits.root.destroy();
+    this.credits = null;
+  }
+
   private buttonAt(x: number, y: number): Button | undefined {
     return this.buttons.find(({ root: r }) => Math.abs(x - r.x) < (BUTTON_W / 2) * r.scale && Math.abs(y - r.y) < (BUTTON_H / 2) * r.scale);
   }
@@ -125,6 +202,7 @@ export class TitleScene extends Phaser.Scene {
     this.title.setPosition(w / 2, h * 0.27).setScale(s);
     this.buttons.forEach((b, i) => b.root.setPosition(w / 2, h * 0.5 + i * 92 * s).setScale(s));
     this.hint.setPosition(w / 2, h - 14);
+    if (this.credits) this.openCredits();
   }
 }
 

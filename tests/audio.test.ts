@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { SOUND_FILES } from '../src/audio/Sounds';
 import credits from '../public/sounds/CREDITS.md?raw';
+import { creditLines, needsCredit, SOUND_CREDITS } from '../src/credits';
 import { RECIPES } from '../src/audio/recipes';
 import { render, type Recipe } from '../src/audio/synth';
 
@@ -55,4 +56,16 @@ describe('recordings', () => {
       });
     }
   }
+});
+
+describe('credits', () => {
+  it('name every recording the game plays, with a link for each one that needs a credit', () => {
+    const files = Object.values(SOUND_FILES).flatMap((t) => (t ?? []).map((r) => r.file));
+    for (const f of files) expect(SOUND_CREDITS.map((c) => c.file)).toContain(f);
+    for (const c of SOUND_CREDITS.filter(needsCredit)) {
+      expect(c.author).not.toBe('');
+      expect(c.link).toMatch(/^https:\/\/freesound\.org\/s\/\d+\/$/);
+    }
+    expect(creditLines().join('\n')).toContain(SOUND_CREDITS.filter(needsCredit)[0].author);
+  });
 });

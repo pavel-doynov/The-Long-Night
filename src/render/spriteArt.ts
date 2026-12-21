@@ -134,27 +134,115 @@ function queueSheet(scene: Phaser.Scene, name: string): void {
   });
 }
 
-/** Put a loaded sheet together. */
+/** Put a sheet loaded at the start together. */
 function makeSheet(scene: Phaser.Scene, name: string): SpriteSheet | undefined {
   const { textures, cache } = scene;
   const key = `sheet_${name}`;
   const file = cache.json.get(key) as SheetFile | undefined;
   if (!file || !file.textures.every((_, i) => textures.exists(`${key}_${i}`))) return undefined;
   const pages = file.textures.map((_, i) => textures.get(`${key}_${i}`).getSourceImage() as HTMLImageElement);
+  const sheet = buildSheet(scene, name, file, pages);
+  // The pictures now belong to the sheet: don't keep a second copy in graphics memory.
+  file.textures.forEach((_, i) => textures.remove(`${key}_${i}`));
+  return sheet;
+}
+
+/**
+ * Turns a picture's address into a ready bitmap, away from the game's thread. ImageDecoder is used
+ * where there is one: Firefox decodes for createImageBitmap on the page's own thread even when a
+ * worker asks, which stalled the game a fifth of a second each time she put something new on.
+ */
+const DECODER = `
+onmessage = async (e) => {
+  const { id, url } = e.data;
+  try {
+    const data = await (await fetch(url)).arrayBuffer();
+    let bm;
+    if (typeof ImageDecoder === 'function') {
+      const d = new ImageDecoder({ data, type: 'image/webp' });
+      const { image } = await d.decode();
+      bm = await createImageBitmap(image, { premultiplyAlpha: 'premultiply' });
+      image.close();
+      d.close();
+    } else bm = await createImageBitmap(new Blob([data], { type: 'image/webp' }), { premultiplyAlpha: 'premultiply' });
+    postMessage({ id, bm }, [bm]);
+  } catch (err) {
+    postMessage({ id, error: String(err) });
+  }
+};`;
+let decoder: Worker | null | undefined;
+const decoding = new Map<number, { resolve: (b: ImageBitmap) => void; reject: (e: Error) => void }>();
+let nextDecode = 0;
+
+function decodeAway(url: string): Promise<ImageBitmap> | null {
+  if (decoder === undefined) {
+    try {
+      decoder = new Worker(URL.createObjectURL(new Blob([DECODER], { type: 'text/javascript' })));
+      decoder.onmessage = (e: MessageEvent<{ id: number; bm?: ImageBitmap; error?: string }>) => {
+        const job = decoding.get(e.data.id);
+        decoding.delete(e.data.id);
+        if (e.data.bm) job?.resolve(e.data.bm);
+        else job?.reject(new Error(e.data.error));
+      };
+    } catch {
+      decoder = null;
+    }
+  }
+  if (!decoder) return null;
+  const id = nextDecode++;
+  const done = new Promise<ImageBitmap>((resolve, reject) => decoding.set(id, { resolve, reject }));
+  decoder.postMessage({ id, url: new URL(url, location.href).href });
+  return done;
+}
+
+/**
+ * Load a sheet while the game runs, without a hitch: the pictures are made ready away from the
+ * game's thread, and go to the graphics card once, straight into the sheet.
+ */
+async function fetchSheet(scene: Phaser.Scene, name: string): Promise<SpriteSheet | undefined> {
+  try {
+    const file = (await (await fetch(artUrl(`${name}.json`))).json()) as SheetFile;
+    const pages = await Promise.all(
+      file.textures.map(async (t): Promise<Page> => {
+        const away = decodeAway(artUrl(t.image));
+        if (away) return away;
+        if (typeof createImageBitmap === 'function') {
+          const blob = await (await fetch(artUrl(t.image))).blob();
+          // Phaser draws with premultiplied alpha, as it uploads images.
+          return createImageBitmap(blob, { premultiplyAlpha: 'premultiply' });
+        }
+        const img = new Image();
+        img.src = artUrl(t.image);
+        await img.decode();
+        return img;
+      }),
+    );
+    return sheets.get(name) ?? buildSheet(scene, name, file, pages);
+  } catch (e) {
+    console.warn(`Could not load "${name}"`, e);
+    return undefined;
+  }
+}
+
+/** A picture a sheet is cut from. */
+type Page = HTMLImageElement | ImageBitmap;
+
+function buildSheet(scene: Phaser.Scene, name: string, file: SheetFile, pages: Page[]): SpriteSheet | undefined {
+  const { textures } = scene;
+  const key = `sheet_${name}`;
   if (!file.textures.every((t, i) => t.size.w === pages[i].width && t.size.h === pages[i].height)) {
     console.warn(`The picture and the list of frames for "${name}" don't belong together: drawing it instead`);
     return undefined;
   }
   // No size given: each page has its own.
-  const texture = textures.create(key, pages);
+  // Phaser takes bitmaps as it does images, though its types don't say so.
+  const texture = textures.create(key, pages as HTMLImageElement[]);
   if (!texture) return undefined;
   file.textures.forEach((page, i) => {
     for (const { filename, frame: f, spriteSourceSize: at, sourceSize } of page.frames) {
       texture.add(filename, i, f.x, f.y, f.w, f.h)?.setTrim(sourceSize.w, sourceSize.h, at.x, at.y, at.w, at.h);
     }
   });
-  // The pictures now belong to the sheet: don't keep a second copy in graphics memory.
-  file.textures.forEach((_, i) => textures.remove(`${key}_${i}`));
   const sheet = new SpriteSheet(key, file.meta);
   sheets.set(name, sheet);
   return sheet;
@@ -170,16 +258,7 @@ export function gearSheet(scene: Phaser.Scene, gear: string): Promise<SpriteShee
   if (ready || !on) return Promise.resolve(on ? ready : undefined);
   let wait = pending.get(name);
   if (!wait) {
-    wait = new Promise((resolve) => {
-      const done = () => {
-        scene.load.off('complete', done);
-        pending.delete(name);
-        resolve(makeSheet(scene, name));
-      };
-      queueSheet(scene, name);
-      scene.load.on('complete', done);
-      scene.load.start();
-    });
+    wait = fetchSheet(scene, name).finally(() => pending.delete(name));
     pending.set(name, wait);
   }
   return wait;
