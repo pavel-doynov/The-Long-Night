@@ -9,6 +9,7 @@ npm install
 npm run dev        # http://localhost:5173
 npm test           # unit tests (Vitest)
 npm run build      # typecheck + production build
+npm run preview    # the production build, at http://localhost:4173/The-Long-Night/
 ```
 
 ## Publishing
