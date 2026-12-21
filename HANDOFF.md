@@ -108,7 +108,7 @@ Loot is the heart of the game, and the Christmas theme should show up most here.
 | Enemy | Where | Behavior |
 |---|---|---|
 | Feral Snowman | Outdoors | Slow melee, takes heavy hits |
-| Frost Wolf | Outdoors | Fast, attacks in packs of 3–5 |
+| Frost Wolf | Outdoors | Fast, attacks in packs of 3–5 (the village map has packs of 2–4) |
 | Possessed Caroler | Crypt | Ranged "sonic" attack from a distance |
 | Frost Ghoul | Crypt | Standard melee swarmer |
 | Coal Imp | Crypt | Weak and fast, explodes in embers when it dies |
@@ -141,6 +141,8 @@ src/
   data/                  # JSON: items, affixes, enemies, skills, lootTables
 ```
 
+What was built differs in places; *Layout* in `README.md` shows it. Game logic lives in `src/sim/` (there are no `entities/` or `skills/` folders), the data in `src/data/`, and the saved game is a `Session` (decisions log, 2026-12-15).
+
 Principles:
 - Keep game logic separate from rendering where reasonable, so things like loot generation, damage math and dungeon generation can be unit-tested.
 - One `GameState` object (player stats, inventory, gold, lit shrines, current zone) that can be saved to `localStorage`.
@@ -152,6 +154,8 @@ Principles:
 
 ### Milestone 1: Vertical slice (the current goal)
 A small piece of Region 1 that feels like Diablo.
+
+**Status (2026-12-21):** M1.1 to M1.7 are all built; the decisions log says how each turned out. What's left is under *Final polish* below.
 
 **M1.1 Movement and camera**
 - Isometric tile map of a small village area, with the camera following the player
@@ -199,9 +203,10 @@ A small piece of Region 1 that feels like Diablo.
 
 ### Final polish (asked for by the user, for later)
 - ~~Equipment changes how she looks~~: done 2026-12-17, see the decisions log.
-- **Better sounds for presents, attacks and fighting.** In progress. The user finds the made-up ones too robotic, like the sound effects in AI-generated reels. Real recordings from Freesound now play in their place, picked by the user on `tools/sounds/listen.html` (open it through the dev server): the ice shard, its hit, Shatter, Frost Nova, enemies being hit, wolves snarling and howling, wolves and ghouls falling dead, unwrapping and coins. They're in `SOUND_FILES` in `src/audio/Sounds.ts`, with how loud each plays and which part of it. Every sound in the world now gets duller and carries more of the place's echo the further away it is (a short soft echo outdoors, a longer one in the crypt), so recordings sit in the scene instead of sounding pasted on. The witch being hit, an imp exploding and a ghoul spotting her now have recordings too. The carolers' singing stays made up (a rework to sing "ah" was tried and turned down). A caroler dying is now an airy magic whoosh. Both unwrapping sounds stay, taking turns; the hits are approved. The wolves play only the useful part of each recording, filtered (`band` in `SOUND_FILES`) so they sound heard through the wind. Levelling up, a snowman falling apart and lighting a lantern are recordings too. Every sound the user has asked about so far is done. The wind and footsteps are approved: leave them alone.
+- **Better sounds for presents, attacks and fighting.** Done for every sound the user has asked about (2026-12-18); the rest are in the next items. The user finds the made-up ones too robotic, like the sound effects in AI-generated reels. Real recordings from Freesound now play in their place, picked by the user on `tools/sounds/listen.html` (open it through the dev server): the ice shard, its hit, Shatter, Frost Nova, enemies being hit, wolves snarling and howling, wolves and ghouls falling dead, unwrapping and coins. They're in `SOUND_FILES` in `src/audio/Sounds.ts`, with how loud each plays and which part of it. Every sound in the world now gets duller and carries more of the place's echo the further away it is (a short soft echo outdoors, a longer one in the crypt), so recordings sit in the scene instead of sounding pasted on. The witch being hit, an imp exploding and a ghoul spotting her now have recordings too. The carolers' singing stays made up (a rework to sing "ah" was tried and turned down). A caroler dying is now an airy magic whoosh. Both unwrapping sounds stay, taking turns; the hits are approved. The wolves play only the useful part of each recording, filtered (`band` in `SOUND_FILES`) so they sound heard through the wind. Levelling up, a snowman falling apart and lighting a lantern are recordings too. Every sound the user has asked about so far is done. The wind and footsteps are approved: leave them alone.
 - ~~A credits screen~~: done 2026-12-18. The title screen's Credits button reads `public/sounds/CREDITS.md`, so a new recording only needs a row there; a test fails if one is missing.
 - **Pick recordings for the sounds still made up**, when the user has time: the Coal Bishop's (toll, charge, coal volley, slam, fire wave, rage, death, summoning), Blizzard, freezing, and the no-mana and not-ready cues. Options go on the listening page as before.
+- **Also still made up, and not asked about yet** (checked 2026-12-21; the user may be happy with some): her death and rising again, frostbite, the snowman's grumble and blow, the ghoul's and imp's claws, the imp's cackle and death, coal hitting her, the bells after unwrapping (one per rarity), picking up, the bag, menu clicks, "can't do that", lantern travel and the stairs. The carolers' singing stays made up by choice.
 
 ---
 
@@ -222,7 +227,7 @@ A small piece of Region 1 that feels like Diablo.
 | 2026-12-14 | Frost Witch is the first class | Most visually showy, good for the slice |
 | 2026-12-14 | Tech stack: TypeScript + Phaser 3 + Vite | Fast iteration, runs in a browser, easy to test |
 | 2026-12-14 | Scope: Milestone 1 only, playable by **2026-12-21** | User deadline. Cut polish (M1.7) before cutting the M1 definition of done |
-| 2026-12-14 | Placeholder art drawn in code | Don't block on art. Swap in real assets after M1 |
+| 2026-12-14 | Placeholder art drawn in code. *Later: replaced by rendered sprites on 2026-12-16; the drawn art stays as the F2 fallback* | Don't block on art. Swap in real assets after M1 |
 | 2026-12-14 | Co-op "maybe later": simulation is deterministic and separate from input and rendering (input becomes commands, fixed-timestep sim, seeded RNG) | Keeps networking possible without a rewrite |
 | 2026-12-14 | World units are tiles (tile x,y covers [x,x+1)×[y,y+1)); 64×32 iso diamonds; sim steps at a fixed 60 Hz and the renderer interpolates | Simple, deterministic, smooth at any frame rate |
 | 2026-12-14 | Maps are handcrafted as JSON layers (rects, points, seeded scatter), not ASCII art | Easy to edit precisely, and still data-driven |
@@ -231,7 +236,7 @@ A small piece of Region 1 that feels like Diablo.
 | 2026-12-14 | Night lighting is a screen-sized multiply layer (moonlight ambient + additive lights); fog, snow and vignette sit on top | Cheap, looks good, and the crypt's light radius (M1.6) can reuse it |
 | 2026-12-14 | Buildings are multi-tile `structure` layers drawn as one sprite; `DepthSorter` lifts anything in front of a wall above the building; objects in front of the player fade | Iso sorting of big sprites can't be done with one number per object |
 | 2026-12-14 | Movement has acceleration and arrival easing in the sim (deterministic); walk animation is render-only | Less stiff without breaking determinism |
-| 2026-12-15 | The witch is drawn every frame from any angle (`src/render/witchArt.ts`) instead of a mirrored flat sprite. Real sprites would need 8 or more directions | Mirroring looked like a paper cut-out flipping over |
+| 2026-12-15 | The witch is drawn every frame from any angle (`src/render/witchArt.ts`) instead of a mirrored flat sprite. Real sprites would need 8 or more directions. *Later: rendered sprite sheets took over on 2026-12-16; this drawing is only the F2 fallback now* | Mirroring looked like a paper cut-out flipping over |
 | 2026-12-15 | Falling snow hangs in the world, not on the screen; lights blend toward their colour instead of adding | Snow slid with the camera; added light bleached the ground white |
 | 2026-12-15 | Combat rules live in `src/sim/` (world, ai, movement, status) and all numbers in `src/data/` (skills, enemies, player) | Testable, easy to tune, shared by co-op later |
 | 2026-12-15 | Left click on an enemy walks into range and throws one Ice Shard; holding repeats. Shift attacks on the spot | Standard for the genre |
@@ -243,12 +248,12 @@ A small piece of Region 1 that feels like Diablo.
 | 2026-12-15 | Loot has its own random stream, apart from combat | What drops never changes how a fight plays out |
 | 2026-12-15 | A run of kills without a present makes the next one likelier, and the first kill of a game is certain to drop one | No long dry spells |
 | 2026-12-15 | Armor lets through 60 / (60 + armor) of a hit; changing gear keeps the same share of health and mana | Never reaches immunity; swapping gear can't heal |
-| 2026-12-15 | The warmth-retention affix waits for M1.5 and ornament sockets for M3 | They'd do nothing yet |
+| 2026-12-15 | The warmth-retention affix waits for M1.5 and ornament sockets for M3. *Later: the affix came with M1.5 (gear can slow the loss by at most 75%); sockets still wait for M3* | They'd do nothing yet |
 | 2026-12-15 | Performance is checked in Firefox as well as Chrome. Draw to render textures in one batch, round screen sizes to whole px, only restyle text when it changes, switch off scenery outside the view | Firefox ran at 17-60 fps: each light was drawn separately and the light surface was rebuilt every frame on scaled displays |
-| 2026-12-15 | Warmth lasts about 110 s from full. Campfires, lit lanterns and houses (not the church) give heat; the strongest one counts. Below 30%: 18% slower and 25% more damage taken. Empty: 3 damage a second, ignoring armor. Numbers in `warmth.json` | Cold should shape routes, not interrupt fights |
+| 2026-12-15 | Warmth lasts about 110 s from full (*later: about 3 minutes, see 2026-12-16*). Campfires, lit lanterns and houses (not the church) give heat; the strongest one counts. Below 30%: 18% slower and 25% more damage taken. Empty: 3 damage a second, ignoring armor. Numbers in `warmth.json` | Cold should shape routes, not interrupt fights |
 | 2026-12-15 | Three lanterns in the village instead of one | A waypoint needs somewhere to travel to |
 | 2026-12-15 | Lighting or using a lantern makes it the place you rise after dying. Wiped-out packs don't return within 8 tiles of a lit one | Section 5: "a lit shrine makes the area around it safer" |
-| 2026-12-15 | Heat reaches 4.8 tiles from campfires and 6.5 from lit lanterns (was 3.6 and 5). How fast warmth drains is to be balanced later | User: drains fairly quickly, but not urgent |
+| 2026-12-15 | Heat reaches 4.8 tiles from campfires and 6.5 from lit lanterns (was 3.6 and 5). How fast warmth drains is to be balanced later. *Later: balanced on 2026-12-16* | User: drains fairly quickly, but not urgent |
 | 2026-12-15 | A `Session` holds one playthrough: the player, and a `World` per level that stays as you left it. Levels are made on the first visit, all from one seed. `?seed=123` in the address replays a game | Bugs can be reproduced; saving (M1.7) has one thing to write |
 | 2026-12-15 | Village and crypt scenes share `PlayScene`; each only builds its own scenery | One place for controls, combat, loot and HUD |
 | 2026-12-15 | Crypt floors: rooms joined by the shortest network of corridors plus two loops; anything that can't be fully walked is thrown away and redone. First room is always safe | Tested on 450 random floors |
@@ -260,7 +265,7 @@ A small piece of Region 1 that feels like Diablo.
 | 2026-12-15 | Clicks within 30 px of an enemy that is fighting you count as on it (8 px if it hasn't noticed you). Ice Shard range 9 → 10.5 | Near misses made the player walk into melee |
 | 2026-12-15 | The village is calm in the middle, with a few small packs at its edges | It's meant to be a safe place; revisit when the map grows |
 | 2026-12-15 | Minimap in the corner, large see-through map on M. The crypt fills in by line of sight; the village is known from the start | Asked for by the user |
-| 2026-12-15 | To check in M1.7: the player feels quite powerful by the end of the crypt, and warmth drains quickly | Playtest notes |
+| 2026-12-15 | To check in M1.7: the player feels quite powerful by the end of the crypt, and warmth drains quickly. *Later: both done, see the 2026-12-16 balance row* | Playtest notes |
 | 2026-12-15 | Frost Nova is cast on the move and doesn't interrupt walking or attacking; Ice Shard still takes a stand | The user uses it to get away from swarms |
 | 2026-12-15 | What looks low is low: shots and sight pass over cut-down crypt walls, water, lamps and lanterns, for enemies too. The Bishop's floor fire doesn't climb walls | Half walls looked passable but blocked shots |
 | 2026-12-15 | Attacking something out of reach walks to the nearest spot with a clear shot, not toward the enemy. Clicking water or a building goes to the near side | She used to cross the bridge to reach enemies on the other bank |
@@ -268,7 +273,7 @@ A small piece of Region 1 that feels like Diablo.
 | 2026-12-16 | Each level: +8 health, +3 mana, +2% damage, and a full heal. Enemies she has outgrown give less. Highest level 20 | Simple, as section 8 asks. Numbers in `player.json` |
 | 2026-12-16 | A save is the seed plus what has changed since (about 2 KB): enemies left, loot on the ground, lit lanterns, the explored map, and her things. Enemies are saved as type and home, so balance changes reach old saves. Fights start over after loading | Small enough to write every 10 s and when the tab closes. Raise `SAVE_VERSION` when old saves can't be read any more |
 | 2026-12-16 | One save slot; a title screen with Continue and New game; Esc pauses. `?seed=` games are never saved | Browsers also need a click before they allow sound |
-| 2026-12-16 | Sounds are synthesised from recipes (`src/audio/recipes.ts`), each replaceable by a file | Placeholders, like the art |
+| 2026-12-16 | Sounds are synthesised from recipes (`src/audio/recipes.ts`), each replaceable by a file. *Later: from 2026-12-17 the main fight and loot sounds are recordings; the rest still use recipes* | Placeholders, like the art |
 | 2026-12-16 | Balance: each floor down makes enemies 45% tougher (was 15%) and hit 32% harder (was 12%); the Bishop has 1600 health (was 780) and hits about two thirds harder (his own numbers and the deeper floor together). Warmth lasts about 3 minutes (was under 2). Checked with a bot that plays whole games (`tests/playthrough.test.ts`) | Playtest: she was too strong by the end of the crypt, and warmth drained quickly |
 | 2026-12-16 | The whole game uses sprites rendered from 3D models (`tools/sprites`, shown by `src/render/spriteArt.ts`): characters, enemies, village, church, crypt, loot and title picture. Models by Quaternius and KayKit, plus parts built in code. The Frost Ghoul and the Coal Bishop are made from a free body model, so nothing was bought. F2 switches back to the art drawn in code, which also steps in when a file is missing. Raw models stay out of git (the Bestiary pack may not be redistributed) | No ready-made pack covers everything in one style; rendering gives any number of directions under one light |
 | 2026-12-16 | The wolf's gallop and the Ghoul's lope place each foot by calculation (`tools/sprites/legs.js`): a planted foot moves back exactly as fast as the body moves forward, so nothing slides. Use it for any new creature with legs | Playtest: the Ghoul seemed to glide and the wolves were stiff |
@@ -286,6 +291,12 @@ A small piece of Region 1 that feels like Diablo.
 | 2026-12-21 | Gloves are drawn one hand at a time: their sheet has "l/…" and "r/…" frames, each with its own behind-her flag, shown as two sprites from one picture | One layer for both hands put the far hand on top of her coat when she walked sideways |
 | 2026-12-21 | The bag has a "Drop the N common items" button (command `dropRarity`): they go on the ground at her feet, so nothing is lost by a misclick, and the full-bag message points to it. No selling or salvaging until there's a merchant (M2) | In a bot playthrough the bag filled 23 times in under four minutes |
 | 2026-12-21 | The crypt's art (imps, ghouls, carolers, the Coal Bishop, crypt props, about 9 MB) loads in the background once the game runs (`loadCryptArt`), one picture at a time; going down, or continuing a game saved there, waits for it if needed (`artFor`). The start load fell from about 31 MB to 22 MB; most of what's left is the witch (about 14 MB), needed at once | A shorter wait before the title screen, for when the game is online |
+| 2026-12-21 | The game is published on GitHub Pages by `.github/workflows/pages.yml` on every push to `main`: it runs the tests, builds, and deploys. Builds and `npm run preview` use the path `/The-Long-Night/`; `npm run dev` stays at `/` | So the game can be shared as a link; a failing test stops a broken deploy |
+| 2026-12-21 | Phaser is built into a file of its own, whose name only changes when Phaser does | After an update, returning players download only the game's own file (about 100 KB) again, not Phaser's 320 KB |
+| 2026-12-21 | A moon favicon, a picture card for shared links (`public/og.jpg`), the build's day and commit in a corner of the title screen, and on devices without a mouse the title screen says the game is best played with one | Shared links look like a game; it's clear which build is live; phones can't play it |
+| 2026-12-21 | The Esc menu's volume is a bar with a handle: drag it or click along it. Clicking "Sound" mutes, and clicking again brings back the last level chosen | Asked for by the user |
+| 2026-12-21 | Publishing sprites rendered from the Bestiary pack (the Coal Imp's skin) is allowed: its Quaternius Asset License v1.0 counts any game or render made with the assets as a "Product" that may be published and sold without credit, and only forbids handing out the models and textures themselves. Those stay out of git (`art-src/`) | Checked before going public |
 
 ## 11. Open questions for the user
 - Solo or with a team?
+  - Not answered in words (2026-12-21). If it means co-op play: "maybe later", decided 2026-12-14. If it means who makes the game: so far the user alone makes every commit.
