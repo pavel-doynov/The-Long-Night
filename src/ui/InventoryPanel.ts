@@ -15,7 +15,9 @@ const WIDTH = BAG_W * CELL + MARGIN * 2;
 const DOLL_Y = 42;
 const STATS_Y = 270;
 const BAG_Y = 342;
-const HEIGHT = BAG_Y + BAG_H * CELL + 44;
+/** A row under the bag for "Drop the common items". */
+const CLEAR_Y = BAG_Y + BAG_H * CELL + 22;
+const HEIGHT = BAG_Y + BAG_H * CELL + 76;
 const FONT = 'Georgia, serif';
 /** Moving the mouse further than this with the button down counts as dragging. */
 const DRAG_PX = 8;
@@ -66,6 +68,8 @@ export class InventoryPanel {
   private readonly statTexts: Phaser.GameObjects.Text[] = [];
   private readonly coins: Phaser.GameObjects.Text;
   private readonly title: Phaser.GameObjects.Text;
+  /** Drops every common item in the bag, for when it's full of things not worth keeping. */
+  private readonly clear: { root: Phaser.GameObjects.Container; box: Phaser.GameObjects.Rectangle; label: Phaser.GameObjects.Text };
   private held: Held | null = null;
   private version = -1;
   /** An item that has just been put down, hidden until the sim confirms where it went. */
@@ -89,8 +93,11 @@ export class InventoryPanel {
     const help = scene.add
       .text(WIDTH - MARGIN, HEIGHT - 24, 'Right click: wear or take off', { fontFamily: FONT, fontSize: '12px', color: '#8f9abb' })
       .setOrigin(1, 0.5);
+    const clearBox = scene.add.rectangle(0, 0, 210, 26, 0x151d34, 0.9).setStrokeStyle(1.5, 0x8d7240);
+    const clearLabel = scene.add.text(0, 0, '', { fontFamily: FONT, fontSize: '13px', color: '#d9c08a' }).setOrigin(0.5);
+    this.clear = { root: scene.add.container(WIDTH / 2, CLEAR_Y, [clearBox, clearLabel]).setVisible(false), box: clearBox, label: clearLabel };
     this.root = scene.add
-      .container(0, 0, [scene.add.image(0, 0, 'inventory_panel').setOrigin(0).setDisplaySize(WIDTH, HEIGHT), this.title, close, this.marks, this.items, coin, this.coins, help])
+      .container(0, 0, [scene.add.image(0, 0, 'inventory_panel').setOrigin(0).setDisplaySize(WIDTH, HEIGHT), this.title, close, this.marks, this.items, coin, this.coins, help, this.clear.root])
       .setDepth(depth)
       .setVisible(false);
     for (let i = 0; i < 6; i++) {
@@ -146,6 +153,10 @@ export class InventoryPanel {
       this.toggle(false);
       return;
     }
+    if (p.button === 0 && this.onClear(l.x, l.y)) {
+      this.emit({ type: 'dropRarity', actorId: this.player.id, rarity: 'common' });
+      return;
+    }
     const hit = this.itemAt(l.x, l.y);
     if (!hit) return;
     if (p.button === 2) {
@@ -183,6 +194,8 @@ export class InventoryPanel {
 
     const l = this.local(pointer.x, pointer.y);
     this.marks.clear();
+    const over = !this.held && this.onClear(l.x, l.y);
+    this.clear.box.setFillStyle(over ? 0x3a3550 : 0x151d34, 0.9).setStrokeStyle(1.5, over ? 0xffd27a : 0x8d7240);
     if (this.held) {
       this.held.image.setPosition(pointer.x, pointer.y);
       this.tooltip.hide();
@@ -300,7 +313,14 @@ export class InventoryPanel {
     for (const e of inv.bag) if (!hidden(e.item)) place(e.item, [MARGIN + e.x * CELL, BAG_Y + e.y * CELL, e.item.w * CELL, e.item.h * CELL]);
   }
 
+  private onClear(x: number, y: number): boolean {
+    return this.clear.root.visible && Math.abs(x - WIDTH / 2) < 105 && Math.abs(y - CLEAR_Y) < 13;
+  }
+
   private refreshNumbers(): void {
+    const commons = this.player.inventory!.bag.filter((e) => e.item.rarity === 'common').length;
+    this.clear.root.setVisible(commons > 0);
+    this.clear.label.setText(commons === 1 ? 'Drop the common item' : `Drop the ${commons} common items`);
     this.title.setText(`${this.player.name}  ·  Level ${this.player.level}`);
     this.coins.setText(`${this.player.inventory!.coins} chocolate coins`);
     summary(this.player, this.defs).forEach(([label, value], i) => {

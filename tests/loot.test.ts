@@ -269,6 +269,23 @@ describe('drops', () => {
     expect(world.drops.has(d.id)).toBe(true);
   });
 
+  it('drops every common item in the bag at once, and keeps the rest', () => {
+    const { world, p } = arena();
+    const inv = p.inventory!;
+    const worn = inv.equipment.weapon!;
+    const commons = [make('copperBand'), make('woolCap'), make('copperBand')];
+    const keep = roll(7, 'magic');
+    for (const item of [...commons, keep]) expect(addToBag(inv, item)).toBe(true);
+    expect(commons.every((c) => c.rarity === 'common')).toBe(true);
+    world.enqueue({ type: 'dropRarity', actorId: p.id, rarity: 'common' });
+    run(world, 0.5);
+    expect(inv.bag.map((e) => e.item)).toEqual([keep]);
+    expect(inv.equipment.weapon).toBe(worn);
+    expect(onGround(world, 'item').map((d) => d.item!.id).sort()).toEqual(commons.map((c) => c.id).sort());
+    // Room again for what was left lying because the bag was full.
+    expectTidy(inv);
+  });
+
   it('puts a discarded item on the ground, where it can be picked up again', () => {
     const { world, p } = arena();
     const staff = p.inventory!.equipment.weapon!;

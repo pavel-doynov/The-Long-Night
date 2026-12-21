@@ -76,7 +76,9 @@ export type Command =
   /** Wear an item from the bag in its natural slot. */
   | { type: 'equip'; actorId: number; itemId: number }
   /** Take an item off and put it in the bag. */
-  | { type: 'unequip'; actorId: number; slot: SlotId };
+  | { type: 'unequip'; actorId: number; slot: SlotId }
+  /** Put everything of this rarity in the bag on the ground at her feet, to make room. What she wears stays. */
+  | { type: 'dropRarity'; actorId: number; rarity: Rarity };
 
 /** Somewhere in this or another level. */
 export interface LevelTarget {
@@ -941,6 +943,12 @@ export class World {
       case 'equip': {
         const found = a.inventory && findItem(a.inventory, cmd.itemId);
         if (found) this.rearrange(a, a.inventory!, cmd.itemId, { kind: 'slot', slot: defaultSlot(a.inventory!, found.item.type) });
+        break;
+      }
+      case 'dropRarity': {
+        if (!a.inventory) break;
+        const ids = a.inventory.bag.filter((e) => e.item.rarity === cmd.rarity).map((e) => e.item.id);
+        for (const id of ids) this.rearrange(a, a.inventory, id, { kind: 'ground' });
         break;
       }
       case 'unequip': {

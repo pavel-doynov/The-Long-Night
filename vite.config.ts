@@ -22,5 +22,12 @@ export default defineConfig(({ command, isPreview }) => ({
   build: {
     // Phaser alone is ~1.2 MB minified; don't warn about it.
     chunkSizeWarningLimit: 2000,
+    rolldownOptions: {
+      output: {
+        // Phaser gets a file of its own, whose name only changes when Phaser does, so after a game
+        // update returning players' browsers download just the game's own (much smaller) file again.
+        codeSplitting: { groups: [{ name: 'phaser', test: /[\\/]node_modules[\\/]phaser[\\/]/ }] },
+      },
+    },
   },
 }));

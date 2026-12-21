@@ -432,7 +432,7 @@ export abstract class PlayScene<L extends Level = Level> extends Phaser.Scene {
         this.hud.onPickup(e.item);
         break;
       case 'bagFull':
-        this.hud.say('Your bag is full', '#ff9a8a');
+        this.hud.say('Your bag is full\nOpen it (I) to drop the common items', '#ff9a8a');
         break;
       case 'alert':
       case 'unwrapStart':
