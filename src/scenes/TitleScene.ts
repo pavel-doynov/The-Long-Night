@@ -28,6 +28,8 @@ export class TitleScene extends Phaser.Scene {
   private title!: Phaser.GameObjects.Container;
   private buttons: Button[] = [];
   private hint!: Phaser.GameObjects.Text;
+  /** Which build this is, small in the corner. */
+  private stamp!: Phaser.GameObjects.Text;
   private sure = false;
   private starting = false;
   /** The credits, while they're open. */
@@ -73,6 +75,7 @@ export class TitleScene extends Phaser.Scene {
       this.begin(new Session(Math.floor(Math.random() * 1_000_000), this.registry.get('data') as SessionData));
     });
     this.addButton('Credits', '', () => this.openCredits());
+    this.stamp = this.add.text(0, 0, __BUILD__, { fontFamily: FONT, fontSize: '11px', color: '#9aa8c8', stroke: '#0a0d18', strokeThickness: 3 }).setOrigin(1, 1).setDepth(10).setAlpha(0.75);
     this.hint = this.add.text(0, 0, 'The game saves by itself as you play', { fontFamily: FONT, fontSize: '14px', color: '#8f9fc2', stroke: '#0a0d18', strokeThickness: 3 }).setOrigin(0.5, 1).setDepth(10);
     // Walking and spells need left and right clicks, which a phone or tablet without a mouse can't do.
     if (!window.matchMedia('(any-pointer: fine)').matches) {
@@ -206,6 +209,7 @@ export class TitleScene extends Phaser.Scene {
     this.title.setPosition(w / 2, h * 0.27).setScale(s);
     this.buttons.forEach((b, i) => b.root.setPosition(w / 2, h * 0.5 + i * 92 * s).setScale(s));
     this.hint.setPosition(w / 2, h - 14);
+    this.stamp.setPosition(w - 8, h - 6);
     if (this.credits) this.openCredits();
   }
 }
