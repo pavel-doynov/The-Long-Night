@@ -118,8 +118,9 @@ export class CryptScene extends PlayScene<Extract<Level, { kind: 'crypt' }>> {
       })
       .setScrollFactor(0)
       .setDepth(DEPTH.snow);
-    this.vignette = this.add.image(0, 0, 'vignette').setOrigin(0, 0).setScrollFactor(0).setDepth(DEPTH.vignette);
-    const fit = () => this.vignette.setDisplaySize(this.scale.width, this.scale.height);
+    this.vignette = this.add.image(-2, -2, 'vignette').setOrigin(0, 0).setScrollFactor(0).setDepth(DEPTH.vignette);
+    // A little past every edge, so a scaled display can't leave a bright line along one.
+    const fit = () => this.vignette.setDisplaySize(this.scale.width + 4, this.scale.height + 4);
     fit();
     this.scale.on('resize', fit);
     this.events.once('shutdown', () => this.scale.off('resize', fit));

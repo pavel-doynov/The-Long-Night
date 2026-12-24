@@ -34,7 +34,7 @@ export class Atmosphere {
 
     this.snow = new Snowfall(scene, depths.snow);
 
-    this.vignette = scene.add.image(0, 0, 'vignette').setOrigin(0, 0).setScrollFactor(0).setDepth(depths.vignette);
+    this.vignette = scene.add.image(-2, -2, 'vignette').setOrigin(0, 0).setScrollFactor(0).setDepth(depths.vignette);
     this.fit();
     scene.scale.on('resize', this.fit, this);
     scene.events.once('shutdown', () => scene.scale.off('resize', this.fit, this));
@@ -62,6 +62,7 @@ export class Atmosphere {
 
   private fit(): void {
     const { width, height } = this.scene.scale;
-    this.vignette.setDisplaySize(width, height);
+    // A little past every edge, so a scaled display can't leave a bright line along one.
+    this.vignette.setDisplaySize(width + 4, height + 4);
   }
 }

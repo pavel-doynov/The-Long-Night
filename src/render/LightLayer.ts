@@ -1,6 +1,9 @@
 import Phaser from 'phaser';
 import { worldToScreen } from './iso';
 
+/** Screen pixels the lighting reaches past each edge of the screen. */
+const MARGIN = 2;
+
 export interface Light {
   /** World position (tiles) and height above ground (px). */
   x: number;
@@ -32,15 +35,19 @@ export class LightLayer {
     this.rt = this.createTexture();
   }
 
-  /** Screen size in whole px, rounded up. Scaled displays report fractions like 865.33. */
+  /**
+   * Screen size in whole px, rounded up, plus a margin on every side. Scaled displays report
+   * fractions like 865.33, and in Chrome at 125% the layer then fell a pixel short of the top
+   * edge, leaving a bright unlit line there.
+   */
   private size(): { width: number; height: number } {
-    return { width: Math.ceil(this.scene.scale.width), height: Math.ceil(this.scene.scale.height) };
+    return { width: Math.ceil(this.scene.scale.width) + MARGIN * 2, height: Math.ceil(this.scene.scale.height) + MARGIN * 2 };
   }
 
   private createTexture(): Phaser.GameObjects.RenderTexture {
     const { width, height } = this.size();
     return this.scene.add
-      .renderTexture(0, 0, width, height)
+      .renderTexture(-MARGIN, -MARGIN, width, height)
       .setOrigin(0, 0)
       .setScrollFactor(0)
       .setDepth(this.depth)
@@ -90,7 +97,7 @@ export class LightLayer {
         k *= 0.88 + n * 0.12;
         r *= 0.97 + n * 0.03;
       }
-      this.rt.stamp('light', undefined, (sx - view.x) * cam.zoom, (sy - view.y) * cam.zoom, {
+      this.rt.stamp('light', undefined, (sx - view.x) * cam.zoom + MARGIN, (sy - view.y) * cam.zoom + MARGIN, {
         tint: l.color,
         alpha: k,
         scale: (r * 2 * cam.zoom) / 256,
